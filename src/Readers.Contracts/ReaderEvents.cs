@@ -21,7 +21,8 @@ public static class ReaderEventTypes
 
 /// <summary>
 /// One published post in one culture, without its rendered views: what <c>GET /v1/posts/{publicId}</c> serves.
-/// <see cref="Version"/> is the post's version in Content.
+/// <see cref="Version"/> is assigned by the exporter and strictly increases per post, across its cultures and removals
+/// (about Unix milliseconds); it is not Content's post version.
 /// </summary>
 public record ReaderDocument
 {

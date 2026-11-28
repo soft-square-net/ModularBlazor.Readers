@@ -10,8 +10,8 @@ var broker = Environment.GetEnvironmentVariable("READERS_ONPREM_BROKER")
              ?? throw new InvalidOperationException("Set READERS_ONPREM_BROKER (playground/publish.ps1 does).");
 const string Tenant = "demo";
 const string PublicId = "p_sample1";
-// Any later run has a higher version.
-var version = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+// As the exporter does: about Unix milliseconds, so any later run has a higher version.
+var version = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
 await using var connection = await new ConnectionFactory { Uri = new Uri(broker) }.CreateConnectionAsync();
 await using var channel = await connection.CreateChannelAsync(
