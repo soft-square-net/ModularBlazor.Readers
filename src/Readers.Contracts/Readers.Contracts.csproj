@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>soft.square.net.ModularBlazor.Readers.Contracts</PackageId>
+    <Version>1.0.0-preview.1</Version>
+    <Description>The Readers wire contract: the integration envelope and the readers.*.v1 event records.</Description>
+  </PropertyGroup>
+</Project>

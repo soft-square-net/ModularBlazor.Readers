@@ -1,0 +1,122 @@
+using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.OutputCaching.StackExchangeRedis;
+using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
+using RabbitMQ.Client;
+using soft.square.net.Readers.Api.Caching;
+using soft.square.net.Readers.Api.Data;
+using soft.square.net.Readers.Api.Hosting;
+using soft.square.net.Readers.Api.Ingest;
+using soft.square.net.Readers.Api.Reading;
+using soft.square.net.Readers.Api.Tenancy;
+using StackExchange.Redis;
+
+var builder = WebApplication.CreateBuilder(args);
+var configuration = builder.Configuration;
+
+builder.Services.AddOptions<ReadersOptions>()
+    .Bind(configuration.GetSection(ReadersOptions.Section))
+    .Validate(o => o.ServerSecret.Length is 0 or >= ReadersOptions.MinSecretLength,
+        $"Readers:ServerSecret must be empty or at least {ReadersOptions.MinSecretLength} characters.")
+    .ValidateOnStart();
+builder.Services.AddSingleton(TimeProvider.System);
+
+// Connection strings are read when first used, so tests can set them on the host.
+builder.Services.AddDbContext<ReadersDbContext>((services, db) =>
+    db.UseNpgsql(ConnectionString(services.GetRequiredService<IConfiguration>(), "readers")));
+builder.Services.AddSingleton<IConnectionMultiplexer>(services =>
+{
+    var redis = ConfigurationOptions.Parse(ConnectionString(services.GetRequiredService<IConfiguration>(), "redis"));
+    redis.AbortOnConnectFail = false;
+    return ConnectionMultiplexer.Connect(redis);
+});
+
+builder.Services.AddStackExchangeRedisOutputCache(o => o.InstanceName = "readers:");
+builder.Services.AddOptions<RedisOutputCacheOptions>().Configure<IServiceProvider>((o, services) =>
+    o.ConnectionMultiplexerFactory = () => Task.FromResult(services.GetRequiredService<IConnectionMultiplexer>()));
+builder.Services.AddOutputCache(o =>
+    o.AddPolicy(ReadersCachePolicy.Name, policy => policy.AddPolicy<ReadersCachePolicy>(), excludeDefaultPolicy: true));
+builder.Services.AddSingleton<ICdnPurger, NoCdnPurger>();
+builder.Services.AddSingleton<PurgeDispatcher>();
+builder.Services.AddHostedService<PurgeWorker>();
+
+builder.Services.AddSingleton<SiteDirectory>();
+builder.Services.AddSingleton<IngestProcessor>();
+var broker = configuration.GetConnectionString("rabbitmq");
+if (!string.IsNullOrWhiteSpace(broker))
+{
+    builder.Services.AddSingleton(new ConnectionFactory
+    {
+        Uri = new Uri(broker),
+        ClientProvidedName = "readers-api",
+        // The consumer reconnects itself, declaring the topology again.
+        AutomaticRecoveryEnabled = false
+    });
+    builder.Services.AddSingleton<IngestState>();
+    builder.Services.AddHostedService<RabbitMqIngest>();
+}
+
+builder.Services.AddCors();
+builder.Services.AddSingleton<ICorsPolicyProvider, TenantCorsPolicyProvider>();
+builder.Services.AddReadersRateLimiting();
+builder.Services.AddProblemDetails();
+builder.Services.AddReadersHealth(ingest: !string.IsNullOrWhiteSpace(broker));
+
+var telemetry = builder.Services.AddOpenTelemetry()
+    .WithTracing(t => t.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddSource(Telemetry.Name, "Npgsql"))
+    .WithMetrics(m => m.AddAspNetCoreInstrumentation().AddRuntimeInstrumentation().AddMeter(Telemetry.Name, "Npgsql"));
+builder.Logging.AddOpenTelemetry(l => l.IncludeScopes = true);
+if (!string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"])) telemetry.UseOtlpExporter();
+
+var app = builder.Build();
+var options = app.Services.GetRequiredService<IOptions<ReadersOptions>>().Value;
+
+if (options.Database.Migrate)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<ReadersDbContext>().Database.MigrateAsync();
+}
+
+if (options.Proxy.UseForwardedHeaders)
+{
+    var forwarded = new ForwardedHeadersOptions
+    {
+        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost
+    };
+    foreach (var network in options.Proxy.KnownNetworks) forwarded.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+    app.UseForwardedHeaders(forwarded);
+}
+
+app.UseExceptionHandler();
+app.Use((context, next) =>
+{
+    context.Response.Headers.XContentTypeOptions = "nosniff";
+    return next(context);
+});
+app.UseRouting();
+app.UseTenantResolution();
+app.UseCors();
+app.UseRateLimiter();
+app.RequireTenant();
+app.UseOutputCache();
+
+var api = app.MapGroup(TenantResolution.ApiPrefix).CacheOutput(ReadersCachePolicy.Name);
+PostEndpoints.Map(api);
+ListEndpoints.Map(api);
+SitemapEndpoints.Map(api);
+app.MapReadersHealth();
+
+app.Run();
+
+static string ConnectionString(IConfiguration configuration, string name) =>
+    configuration.GetConnectionString(name) is { Length: > 0 } value
+        ? value
+        : throw new InvalidOperationException($"ConnectionStrings:{name} is not set.");
+
+/// <summary>Visible to the tests' <c>WebApplicationFactory</c>.</summary>
+public partial class Program;
