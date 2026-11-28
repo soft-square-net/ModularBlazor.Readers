@@ -1,0 +1,66 @@
+# The Readers playground: the cloud side (Postgres, Redis, RabbitMQ) and an "on-prem" RabbitMQ whose shovel pushes
+# readers.# to the cloud. Passwords come from playground/.env, which up.ps1 generates and git ignores.
+name: readers-r1
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: readers
+      POSTGRES_PASSWORD: ${READERS_PG_PASSWORD:?run playground/up.ps1}
+      POSTGRES_DB: readers
+    ports: ["127.0.0.1:55610:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "readers"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:8.2
+    ports: ["127.0.0.1:55611:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  rabbitmq-cloud:
+    image: rabbitmq:4-management
+    hostname: rabbitmq-cloud
+    environment:
+      RABBITMQ_DEFAULT_USER: readers
+      RABBITMQ_DEFAULT_PASS: ${READERS_CLOUD_BROKER_PASSWORD:?run playground/up.ps1}
+    ports: ["127.0.0.1:55612:5672", "127.0.0.1:55613:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      retries: 30
+
+  rabbitmq-onprem:
+    image: rabbitmq:4-management
+    hostname: rabbitmq-onprem
+    environment:
+      RABBITMQ_DEFAULT_USER: onprem
+      RABBITMQ_DEFAULT_PASS: ${READERS_ONPREM_BROKER_PASSWORD:?run playground/up.ps1}
+    ports: ["127.0.0.1:55614:5672", "127.0.0.1:55615:15672"]
+    command: >
+      bash -c "rabbitmq-plugins enable --offline rabbitmq_shovel rabbitmq_shovel_management
+      && exec docker-entrypoint.sh rabbitmq-server"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      retries: 30
+
+  bridge-setup:
+    image: curlimages/curl:8.22.0
+    depends_on:
+      rabbitmq-cloud: { condition: service_healthy }
+      rabbitmq-onprem: { condition: service_healthy }
+    environment:
+      CLOUD_PASSWORD: ${READERS_CLOUD_BROKER_PASSWORD}
+      ONPREM_PASSWORD: ${READERS_ONPREM_BROKER_PASSWORD}
+    volumes: ["./bridge-setup.sh:/bridge-setup.sh:ro"]
+    entrypoint: ["sh", "/bridge-setup.sh"]
+
+volumes:
+  pgdata:

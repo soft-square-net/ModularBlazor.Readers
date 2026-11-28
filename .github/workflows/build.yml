@@ -1,0 +1,33 @@
+# Builds and tests the service. The tests run Postgres, Redis and RabbitMQ in Docker (Testcontainers).
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # No private package is used today; a NuGet.Config feed of the platform's would read its token from here.
+      GITHUB_PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build ModularBlazor.Readers.slnx -c Release
+
+      - name: Test
+        run: dotnet test ModularBlazor.Readers.slnx -c Release --no-build

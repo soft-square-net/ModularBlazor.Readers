@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Readers.Api/Readers.Api.csproj" />
+    <Project Path="src/Readers.Contracts/Readers.Contracts.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Readers.Api.Tests/Readers.Api.Tests.csproj" />
+  </Folder>
+  <Folder Name="/playground/">
+    <Project Path="playground/Readers.SamplePublisher/Readers.SamplePublisher.csproj" />
+  </Folder>
+</Solution>

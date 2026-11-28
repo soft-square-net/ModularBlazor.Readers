@@ -1,4 +1,125 @@
 # ModularBlazor.Readers
 
-The public read side of ModularBlazor: a standalone cloud service that serves published posts, fed one way from the
-on-prem newsroom.
+[العربية](README.ar.md)
+
+The public read side of ModularBlazor: a standalone cloud service that serves **published** posts. The on-prem newsroom
+(the `Module.Readers` exporter) feeds it one way, through a message broker. The service never calls the newsroom, and
+nothing unpublished reaches it.
+
+```
+on-prem broker: integration ─► readers-bridge (queue) ─shovel─► cloud broker: readers ─► readers-api (queue)
+                                                                                              │
+                                      Site / browsers ◄── CDN ◄── Readers.Api ◄── Postgres + Redis
+```
+
+| Project | What it is |
+|---|---|
+| `src/Readers.Api` | The service: ingest, the read model, the public API |
+| `src/Readers.Contracts` | The wire format: the envelope and the `readers.*.v1` records. The exporter keeps its own copy |
+| `tests/Readers.Api.Tests` | Tests against real Postgres, Redis and RabbitMQ (needs Docker) |
+| `playground/` | Containers, the bridge, and a sample publisher in Arabic and English |
+
+```powershell
+dotnet test ModularBlazor.Readers.slnx
+```
+
+## Playground
+
+Each command in its own terminal, from the repository root:
+
+```powershell
+./playground/up.ps1
+```
+
+```powershell
+./playground/run-api.ps1
+```
+
+```powershell
+./playground/publish.ps1 demo
+```
+
+Then open `http://demo.localhost:5610/v1/home?culture=ar` (or `en`). The second site, `other.localhost`, stays empty.
+The other steps are `publish.ps1 update` (the old address answers 301), `rename` (the section's name) and `unpublish`
+(410). `run-api.ps1 -Direct` skips the bridge and consumes the on-prem broker's own exchange.
+
+Ports (loopback only): API 5610, Postgres 55610, Redis 55611, cloud RabbitMQ 55612/55613, on-prem RabbitMQ 55614/55615.
+`up.ps1` writes random passwords to `playground/.env`, which git ignores. To remove everything:
+`docker compose --project-directory playground down -v`.
+
+## API
+
+The tenant comes from the request's **host** (the hosts in the site settings). A server (the Site module) can instead
+send `X-Tenant: {tenant}` with `X-Readers-Key: {secret}`. `X-Tenant` without the right secret is `401`; an unknown
+host is `404`.
+
+| Request | Answer |
+|---|---|
+| `GET /v1/resolve?path=&culture=` | `200 {publicId, culture}`, `301` + `Location` (an earlier address), `410` (removed), `404` |
+| `GET /v1/posts/{publicId}?culture=` | The document (JSON, without views) |
+| `GET /v1/posts/{publicId}/html`, `/amp` | The rendered view; `404` when there is none |
+| `GET /v1/home?culture=&take=&cursor=` | `{items: [card], next}`, newest first; `take` 1–50, default 20 |
+| `GET /v1/sections/{id}/posts`, `/v1/topics/{conceptId}/posts`, `/v1/authors/{id}/posts` | The same shape |
+| `GET /v1/sitemap.xml`, `/v1/news-sitemap.xml` | Addresses on the site's first host; news covers 48 hours |
+| `GET /health/live`, `/health/ready` | Ready needs Postgres and Redis; without the broker it is `Degraded` (reads still work) |
+
+Without `culture`, the browser's `Accept-Language` chooses, then the site's default culture. `ar-EG` falls back to `ar`.
+
+### Caching
+
+- A post's `ETag` is `"{publicId}-{culture}-{version}"`, with `.{n}` added after the n-th rename since that version. A
+  list's ETag is a hash of its items'. `If-None-Match` gives `304`.
+- `Cache-Control: public, max-age=60, s-maxage=300, stale-while-revalidate=600`. Answers to `X-Tenant` calls are
+  `private, max-age=60`: **do not send them through a CDN**.
+- `Surrogate-Key`: a post answers with `post:{id}`; a list with its own key (`home`, `section:{id}`, `topic:{id}`,
+  `author:{id}`) and a `post:{id}` per item; the sitemaps with `sitemap`; everything with `site`.
+- The Redis output cache is keyed by tenant. Each change evicts its tags and calls `ICdnPurger` (R1 has none). The
+  purge is stored in the change's transaction, retried until it works, and run a second time a few seconds later for a
+  response that was being built or stored during the change.
+
+## How events are applied
+
+- The envelope `id` goes to an inbox in the same transaction as the change, so a second delivery does nothing.
+- An upsert is applied only when its `version` is newer than the stored document and every removal of it.
+- A removal also applies at the **same** version: a takedown is never the event that is dropped. It is remembered for
+  good, so a late upsert cannot bring the post back. A newer version publishes it again. Nothing of a removed document
+  is kept except its addresses.
+- Events of one post are serialized across replicas.
+- Site settings and renames carry no version: the newer `occurredAt` wins.
+- A host another tenant already has is not taken over; the claim is logged as an error.
+- An event that can never be applied (unreadable, no usable id, a permalink that leaves the site) goes to
+  `readers-api.dead` at once. Another failure is retried (`readers-api.retry`) and then dead-lettered. While Postgres is
+  unavailable, events go back on the queue and no attempt is counted.
+
+## Configuration
+
+| Key | Meaning | Default |
+|---|---|---|
+| `ConnectionStrings:readers`, `:redis` | Required | |
+| `ConnectionStrings:rabbitmq` | `amqp://…`; empty turns ingest off | |
+| `Readers:ServerSecret` | Enables `X-Tenant`; at least 32 characters | off |
+| `Readers:Ingest:Exchange` | `readers` (behind the bridge) or `integration` (bind the on-prem broker directly) | `readers` |
+| `Readers:Ingest:Queue`, `:BindingKey`, `:DeadLetterExchange` | | `readers-api`, `readers.#`, `readers.dlx` |
+| `Readers:Ingest:MaxAttempts`, `:RetryDelay` | | `5`, `00:00:30` |
+| `Readers:Cache:OutputCacheDuration` | Also the longest a missed eviction can show | `00:01:00` |
+| `Readers:RateLimit:IpBurst`, `:IpPerSecond` | Per client address, per replica | `100`, `20` |
+| `Readers:RateLimit:TenantBurst`, `:TenantPerSecond` | Per tenant, per replica | `2000`, `1000` |
+| `Readers:Cors:AllowHttpOrigins` | Browsers may read only from the tenant's hosts over https; this adds http, for local use | `false` |
+| `Readers:Proxy:UseForwardedHeaders`, `:KnownNetworks` | **Set behind a proxy or CDN**, or all readers share one address's limit | off |
+| `Readers:Database:Migrate` | Apply migrations at startup | `true` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Exports traces, metrics and logs | off |
+
+## The bridge in production
+
+[playground/bridge-setup.sh](playground/bridge-setup.sh) is the recipe:
+
+1. On the **cloud** broker, create the exchange `readers` and the queue `readers-api` bound with `readers.#` (starting
+   the service once does this), and a user for the bridge that may only publish to `readers`.
+2. On the **on-prem** broker, create the durable queue `readers-bridge`, bound to `integration` with `readers.#`.
+3. Add a dynamic shovel on the on-prem broker from the **queue** `readers-bridge` to the cloud exchange `readers`, with
+   `ack-mode: on-confirm`. The connection is outbound from on-prem only. Use `amqps://` between sites.
+
+Do not let the shovel read from the exchange: it would use a temporary queue and lose the events published while the
+link is down. Create the cloud queue before the first event, because a broker drops what no queue is bound for.
+
+Keep Postgres, Redis and the brokers off the public internet.
