@@ -170,6 +170,6 @@ public sealed class FormatTests(Containers containers)
 
         await Assert.ThrowsAsync<Ingest.InvalidEventException>(() => containers.App.Ingest.ProcessAsync(
             site.Envelope(ReaderEventTypes.SiteSettingsChanged, new SiteSettingsChanged([site.Host], "ar", ["ar"], null, null,
-                new SiteFormats("always", 10, []))), Ct));
+                Formats: new SiteFormats("always", 10, []))), Ct));
     }
 }

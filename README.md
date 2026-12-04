@@ -51,7 +51,8 @@ Ports (loopback only): API 5610, Postgres 55610, Redis 55611, cloud RabbitMQ 556
 
 The tenant comes from the request's **host** (the hosts in the site settings). A server (the Site module) can instead
 send `X-Tenant: {tenant}` with `X-Readers-Key: {secret}`. `X-Tenant` without the right secret is `401`; an unknown
-host is `404`.
+host is `404`. An app that calls a shared API host (not the site's own) names the site in `X-Readers-Site: {site host}`:
+it is read exactly like the host, so it needs no secret and grants nothing more.
 
 | Request | Answer |
 |---|---|
@@ -60,6 +61,11 @@ host is `404`.
 | `GET /v1/posts/{publicId}/html`, `/amp` | The rendered view; `404` when there is none |
 | `GET /v1/home?culture=&take=&cursor=` | `{items: [card], next}`, newest first; `take` 1–50, default 20 |
 | `GET /v1/sections/{id}/posts`, `/v1/topics/{conceptId}/posts`, `/v1/authors/{id}/posts` | The same shape |
+| `GET /v1/categories/{id}/posts` | The same shape, for a category |
+| `GET /v1/posts/{publicId}/blocks?culture=` | The body as structured blocks for apps (see "Blocks"); `404` when the exporter sent none |
+| `GET /v1/posts/{publicId}/related?culture=&take=` | `{items: [card]}`: 2 points per shared topic, 1 per shared category, +0.5 same section, −0.5 archived; topped up with the section's newest; `take` 1–20, default 6 |
+| `GET /v1/site?culture=` | `{name, names, culture, defaultCulture, cultures, branding {logoUrl, primaryColor, accentColor}, navigation [{kind, id, name}]}`; `404` before site settings arrive |
+| `GET /v1/sections?culture=` | `{items: [{id, name, posts, latestAt, inNavigation}]}`: sections with live posts, the navigation's first |
 | `GET /v1/sitemap.xml`, `/v1/news-sitemap.xml` | Addresses on the site's first host; news covers 48 hours |
 | `GET /health/live`, `/health/ready` | Ready needs Postgres and Redis; without the broker it is `Degraded` (reads still work) |
 
@@ -78,6 +84,30 @@ Rows are kept `Readers:Formats:RetentionDays` days. The formats settings come in
 `formats: {consent, exploration, allowed}` (a site whose settings carry none records nothing).
 
 Without `culture`, the browser's `Accept-Language` chooses, then the site's default culture. `ar-EG` falls back to `ar`.
+
+A card is `publicId, title, summary, permalink, leadMedia, publishedAt, section, kind, readingMinutes, archived`. Media
+carry `sizes` (Storage renditions, smallest first) when the exporter sent them. An **archived** post is public but
+frozen: it is read and listed as usual and searched in the Archive scope.
+
+### Blocks
+
+`views.blocks` in an upsert (and `GET .../blocks`) is a JSON object the exporter builds from the post document, for
+native apps. The cloud keeps it as it comes (an object, at most 2 MB). Shape, version 1:
+
+```jsonc
+{ "v": 1, "blocks": [
+  { "type": "heading", "level": 2, "text": "..." },
+  { "type": "paragraph", "spans": [ { "text": "...", "bold": true, "italic": false, "href": "https://..." } ] },
+  { "type": "image", "mediaId": "f-1", "caption": "...", "credit": "..." },      // mediaId points into the document's media
+  { "type": "gallery", "mediaIds": ["f-1", "f-2"], "caption": "..." },
+  { "type": "quote", "text": "...", "cite": "..." },
+  { "type": "list", "ordered": false, "items": [ [ { "text": "..." } ] ] },      // each item is spans
+  { "type": "embed", "provider": "youtube", "url": "https://..." },
+  { "type": "video", "url": "https://...", "posterMediaId": "f-3" },
+  { "type": "divider" }
+] }
+```
+An app shows what it knows and skips other types; with no blocks it falls back to `/html`.
 
 ### Caching
 
@@ -99,7 +129,10 @@ Without `culture`, the browser's `Accept-Language` chooses, then the site's defa
   good, so a late upsert cannot bring the post back. A newer version publishes it again. Nothing of a removed document
   is kept except its addresses.
 - Events of one post are serialized across replicas.
-- Site settings and renames carry no version: the newer `occurredAt` wins.
+- Site settings and renames carry no version: the newer `occurredAt` wins. Branding colors that are not `#RRGGBB`, a logo
+  that is not an https URL and navigation entries other than sections and categories are dropped.
+- `readers.concepts-changed.v1` (`{concepts: [{id, labels: {culture: {preferred, alternate, hidden}}, related, retired}]}`,
+  at most 500 a batch) keeps each concept's labels for search; per concept the newer `occurredAt` wins.
 - A host another tenant already has is not taken over; the claim is logged as an error.
 - An event that can never be applied (unreadable, no usable id, a permalink that leaves the site) goes to
   `readers-api.dead` at once. Another failure is retried (`readers-api.retry`) and then dead-lettered. While Postgres is

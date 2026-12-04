@@ -19,6 +19,10 @@ public sealed class DocumentRow
     public required string Data { get; set; }
     public string? Html { get; set; }
     public string? Amp { get; set; }
+    /// <summary>The body as structured blocks for apps (JSON), when the exporter sent them.</summary>
+    public string? Blocks { get; set; }
+    /// <summary>Public but frozen; listed and searched in the Archive scope.</summary>
+    public bool Archived { get; set; }
 }
 
 /// <summary>What a live document is listed under.</summary>
@@ -130,4 +134,17 @@ public sealed class FormatStatRow
     public long Depth2 { get; set; }
     public long Depth3 { get; set; }
     public long Depth4 { get; set; }
+}
+
+/// <summary>A Keywords concept's labels, for search expansion. Newest envelope wins.</summary>
+public sealed class ConceptRow
+{
+    public required string TenantId { get; set; }
+    public int ConceptId { get; set; }
+    /// <summary>JSON object: culture to <c>ConceptLabels</c>.</summary>
+    public required string Labels { get; set; }
+    /// <summary>JSON array of related concept ids.</summary>
+    public required string Related { get; set; }
+    public bool Retired { get; set; }
+    public DateTimeOffset OccurredAt { get; set; }
 }

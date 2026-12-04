@@ -213,7 +213,7 @@ public sealed class ApiTests(Containers containers)
         Assert.Equal(["p_5", "p_4", "p_6", "p_3", "p_2", "p_1"], seen);
 
         var card = (await site.JsonAsync("/v1/home?culture=en&take=1")).GetProperty("items")[0];
-        Assert.Equal(["publicId", "title", "summary", "permalink", "leadMedia", "publishedAt", "section"],
+        Assert.Equal(["publicId", "title", "summary", "permalink", "leadMedia", "publishedAt", "section", "kind", "readingMinutes", "archived"],
             card.EnumerateObject().Select(p => p.Name));
         Assert.Equal("f-1", card.GetProperty("leadMedia").GetProperty("id").GetString());
 

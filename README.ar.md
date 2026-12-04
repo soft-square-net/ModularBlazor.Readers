@@ -60,6 +60,11 @@ dotnet test ModularBlazor.Readers.slnx
 | `GET /v1/posts/{publicId}/html` و`/amp` | العرض المصيَّر، أو `404` إن لم يوجد |
 | `GET /v1/home?culture=&take=&cursor=` | قائمة من الأحدث إلى الأقدم؛ `take` من 1 إلى 50 والافتراضي 20 |
 | `GET /v1/sections/{id}/posts` و`/v1/topics/{conceptId}/posts` و`/v1/authors/{id}/posts` | بالشكل نفسه |
+| `GET /v1/categories/{id}/posts` | بالشكل نفسه لتصنيف |
+| `GET /v1/posts/{publicId}/blocks?culture=` | متن المنشور كتلًا منظَّمة للتطبيقات (انظر «Blocks» في README.md)، أو `404` |
+| `GET /v1/posts/{publicId}/related?culture=&take=` | منشورات ذات صلة: نقطتان لكل موضوع مشترك ونقطة لكل تصنيف مشترك، ثم أحدث منشورات القسم |
+| `GET /v1/site?culture=` | اسم الموقع ولغاته وهويته البصرية (الشعار والألوان) وقائمة التنقل |
+| `GET /v1/sections?culture=` | الأقسام التي فيها منشورات حية، وأقسام التنقل أولًا |
 | `GET /v1/sitemap.xml` و`/v1/news-sitemap.xml` | خريطة الموقع على المضيف الأول؛ خريطة الأخبار تغطي 48 ساعة |
 | `GET /health/live` و`/health/ready` | الجاهزية تتطلب Postgres وRedis؛ بغياب الوسيط تكون `Degraded` وتستمر القراءة |
 
@@ -85,6 +90,10 @@ dotnet test ModularBlazor.Readers.slnx
 - ردود طلبات `X-Tenant` خاصة (`private`)، **فلا تمرّرها عبر شبكة توزيع المحتوى (CDN)**.
 - مخزن Redis المؤقت مفصول حسب المستأجر. كل تغيير يمسح وسومه ويستدعي `ICdnPurger` (لا يوجد CDN في المرحلة R1).
   يُحفظ طلب المسح مع التغيير نفسه، ويُعاد حتى ينجح، ثم يُنفَّذ مرة ثانية بعد ثوانٍ.
+
+يرسل التطبيق الذي يتصل بمضيف واجهة مشترك اسم الموقع في الترويسة `X-Readers-Site`، وتُقرأ تمامًا كالمضيف فلا تحتاج
+إلى سر ولا تمنح شيئًا إضافيًا. البطاقة تحمل أيضًا `kind` و`readingMinutes` و`archived`؛ والمنشور المؤرشف عام لكنه
+مجمَّد، ويُبحث فيه ضمن نطاق الأرشيف.
 
 ## تطبيق الأحداث
 

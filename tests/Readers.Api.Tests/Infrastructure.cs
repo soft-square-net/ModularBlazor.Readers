@@ -106,7 +106,7 @@ public sealed class TestSite(ReadersApp app, string tenant, string host)
 
     public Task<IngestResult> SettingsAsync(IReadOnlyList<string> hosts, DateTimeOffset? at = null, SiteFormats? formats = null) =>
         SendAsync(ReaderEventTypes.SiteSettingsChanged, new SiteSettingsChanged(hosts, "ar", ["ar", "en"],
-            new Dictionary<string, string> { ["ar"] = "الأخبار", ["en"] = "The News" }, new SiteCdn("none"), formats), at);
+            new Dictionary<string, string> { ["ar"] = "الأخبار", ["en"] = "The News" }, new SiteCdn("none"), Formats: formats), at);
 
     /// <summary>Applies an event and, when it changed something, waits for both passes of its purge.</summary>
     public async Task<IngestResult> SendAsync(string type, object data, DateTimeOffset? at = null, Guid? id = null)

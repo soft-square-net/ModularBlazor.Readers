@@ -50,6 +50,14 @@ internal static partial class EventRules
         var keywords = Clean(d.Keywords);
         var authors = Clean(d.Authors);
         Require(categories.All(c => IsId(c.Id)) && authors.All(a => IsId(a.Id)), "A category or author id is not usable.");
+        if (d.Views?.Blocks is { } blocks)
+        {
+            Require(blocks.ValueKind is JsonValueKind.Object or JsonValueKind.Null or JsonValueKind.Undefined,
+                "views.blocks must be an object.");
+            Require(blocks.ValueKind != JsonValueKind.Object || blocks.GetRawText().Length <= MaxBlocksLength,
+                "views.blocks is too large.");
+        }
+        Require(d.ReadingMinutes is null or >= 0 and <= 1000, "readingMinutes is out of range.");
 
         return d with
         {
@@ -59,8 +67,12 @@ internal static partial class EventRules
             Categories = categories,
             Keywords = keywords,
             Authors = authors,
-            Media = Clean(d.Media),
-            RedirectsFrom = Clean(d.RedirectsFrom)
+            Media = Clean(d.Media).Select(m => m with
+            {
+                Sizes = Clean(m.Sizes).Where(z => z.Width > 0 && z.Height > 0 && IsWebUrl(z.Url)).OrderBy(z => z.Width).ToList()
+            }).ToList(),
+            RedirectsFrom = Clean(d.RedirectsFrom),
+            ArchivedAt = d.Archived ? (d.ArchivedAt ?? d.UpdatedAt).ToUniversalTime() : null
         };
     }
 
@@ -95,12 +107,26 @@ internal static partial class EventRules
             .ToList();
         var cultures = Clean(s.Cultures).Append(s.DefaultCulture)
             .Where(Cultures.IsValid).Select(Cultures.Key).Distinct().ToList();
+        var branding = s.Branding is { } b
+            ? new SiteBranding(
+                IsWebUrl(b.LogoUrl) ? b.LogoUrl : null,
+                IsColor(b.PrimaryColor) ? b.PrimaryColor!.ToUpperInvariant() : null,
+                IsColor(b.AccentColor) ? b.AccentColor!.ToUpperInvariant() : null)
+            : null;
+        var navigation = Clean(s.Navigation)
+            .Where(n => n.Kind is SiteNavItem.Section or SiteNavItem.Category && IsId(n.Id))
+            .Select(n => n with { Names = CleanNames(n.Names) })
+            .DistinctBy(n => (n.Kind, n.Id))
+            .Take(MaxNavigation)
+            .ToList();
         return s with
         {
             Hosts = hosts,
             Cultures = cultures,
             DefaultCulture = Cultures.Key(s.DefaultCulture),
             Name = s.Name ?? new Dictionary<string, string>(),
+            Branding = branding,
+            Navigation = navigation,
             Formats = s.Formats is null ? null : Checked(s.Formats)
         };
     }
@@ -114,6 +140,52 @@ internal static partial class EventRules
             .Take(FormatKeys.MaxAllowed).ToList();
         return new SiteFormats(consent, Math.Clamp(f.Exploration, 0, FormatKeys.MaxExploration), allowed);
     }
+
+    /// <summary>The concepts with usable labels; empty label lists dropped, each label trimmed and capped.</summary>
+    public static ConceptsChanged Checked(ConceptsChanged c)
+    {
+        var concepts = Clean(c.Concepts);
+        Require(concepts.Count is > 0 and <= MaxConceptsPerEvent, $"concepts must hold 1 to {MaxConceptsPerEvent} items.");
+        Require(concepts.All(x => x.Id > 0), "A concept id must be positive.");
+        return new ConceptsChanged(concepts
+            .GroupBy(x => x.Id).Select(g => g.Last())
+            .Select(x => x with
+            {
+                Labels = (x.Labels ?? new Dictionary<string, ConceptLabels>())
+                    .Where(l => Cultures.IsValid(l.Key) && l.Value is not null)
+                    .GroupBy(l => Cultures.Key(l.Key))
+                    .ToDictionary(g => g.Key, g => new ConceptLabels(
+                        Labels(g.First().Value.Preferred), Labels(g.First().Value.Alternate), Labels(g.First().Value.Hidden))),
+                Related = Clean(x.Related).Where(r => r > 0 && r != x.Id).Distinct().Take(MaxRelated).ToList()
+            })
+            .ToList());
+
+        static List<string> Labels(IReadOnlyList<string>? labels) => Clean(labels)
+            .Select(l => l.Trim()).Where(l => l.Length is > 0 and <= MaxLabelLength).Distinct().Take(MaxLabels).ToList();
+    }
+
+    private static Dictionary<string, string> CleanNames(IReadOnlyDictionary<string, string>? names) =>
+        (names ?? new Dictionary<string, string>())
+        .Where(n => Cultures.IsValid(n.Key) && !string.IsNullOrWhiteSpace(n.Value))
+        .GroupBy(n => Cultures.Key(n.Key))
+        .ToDictionary(g => g.Key, g => g.First().Value.Trim());
+
+    /// <summary>An absolute https URL (http only for localhost, as in playgrounds).</summary>
+    public static bool IsWebUrl(string? url) =>
+        url is { Length: <= 2048 } && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback));
+
+    private static bool IsColor(string? color) => color is not null && ColorText().IsMatch(color);
+
+    public const int MaxBlocksLength = 2 * 1024 * 1024;
+    public const int MaxNavigation = 50;
+    public const int MaxConceptsPerEvent = 500;
+    public const int MaxLabels = 50;
+    public const int MaxLabelLength = 200;
+    public const int MaxRelated = 50;
+
+    [GeneratedRegex("^#[0-9A-Fa-f]{6}\\z")]
+    private static partial Regex ColorText();
 
     private static List<T> Clean<T>(IReadOnlyList<T>? items) => items?.Where(i => i is not null).ToList() ?? [];
 

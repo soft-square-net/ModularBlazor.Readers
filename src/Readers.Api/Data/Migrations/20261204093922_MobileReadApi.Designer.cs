@@ -12,8 +12,8 @@ using soft.square.net.Readers.Api.Data;
 namespace soft.square.net.Readers.Api.Data.Migrations
 {
     [DbContext(typeof(ReadersDbContext))]
-    [Migration("20261204123213_FormatStats")]
-    partial class FormatStats
+    [Migration("20261204093922_MobileReadApi")]
+    partial class MobileReadApi
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -58,6 +58,39 @@ namespace soft.square.net.Readers.Api.Data.Migrations
                     b.ToTable("addresses", (string)null);
                 });
 
+            modelBuilder.Entity("soft.square.net.Readers.Api.Data.ConceptRow", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasColumnType("text")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("ConceptId")
+                        .HasColumnType("integer")
+                        .HasColumnName("concept_id");
+
+                    b.Property<string>("Labels")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("labels");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Related")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("related");
+
+                    b.Property<bool>("Retired")
+                        .HasColumnType("boolean")
+                        .HasColumnName("retired");
+
+                    b.HasKey("TenantId", "ConceptId");
+
+                    b.ToTable("concepts", (string)null);
+                });
+
             modelBuilder.Entity("soft.square.net.Readers.Api.Data.DocumentRow", b =>
                 {
                     b.Property<string>("TenantId")
@@ -75,6 +108,14 @@ namespace soft.square.net.Readers.Api.Data.Migrations
                     b.Property<string>("Amp")
                         .HasColumnType("text")
                         .HasColumnName("amp");
+
+                    b.Property<bool>("Archived")
+                        .HasColumnType("boolean")
+                        .HasColumnName("archived");
+
+                    b.Property<string>("Blocks")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("blocks");
 
                     b.Property<string>("Data")
                         .IsRequired()
@@ -151,67 +192,6 @@ namespace soft.square.net.Readers.Api.Data.Migrations
                     b.HasIndex("TenantId", "Kind", "RefId", "Culture");
 
                     b.ToTable("document_tags", (string)null);
-                });
-
-            modelBuilder.Entity("soft.square.net.Readers.Api.Data.FormatStatRow", b =>
-                {
-                    b.Property<string>("TenantId")
-                        .HasColumnType("text")
-                        .HasColumnName("tenant_id");
-
-                    b.Property<DateOnly>("Day")
-                        .HasColumnType("date")
-                        .HasColumnName("day");
-
-                    b.Property<string>("Kind")
-                        .HasColumnType("text")
-                        .HasColumnName("kind");
-
-                    b.Property<string>("Category")
-                        .HasColumnType("text")
-                        .HasColumnName("category");
-
-                    b.Property<string>("Device")
-                        .HasColumnType("text")
-                        .HasColumnName("device");
-
-                    b.Property<string>("Format")
-                        .HasColumnType("text")
-                        .HasColumnName("format");
-
-                    b.Property<long>("Completions")
-                        .HasColumnType("bigint")
-                        .HasColumnName("completions");
-
-                    b.Property<long>("Depth0")
-                        .HasColumnType("bigint")
-                        .HasColumnName("depth0");
-
-                    b.Property<long>("Depth1")
-                        .HasColumnType("bigint")
-                        .HasColumnName("depth1");
-
-                    b.Property<long>("Depth2")
-                        .HasColumnType("bigint")
-                        .HasColumnName("depth2");
-
-                    b.Property<long>("Depth3")
-                        .HasColumnType("bigint")
-                        .HasColumnName("depth3");
-
-                    b.Property<long>("Depth4")
-                        .HasColumnType("bigint")
-                        .HasColumnName("depth4");
-
-                    b.Property<long>("Impressions")
-                        .HasColumnType("bigint")
-                        .HasColumnName("impressions");
-
-                    b.HasKey("TenantId", "Day", "Kind", "Category", "Device", "Format");
-
-                    b.HasIndex("Day");
-
-                    b.ToTable("format_stats", (string)null);
                 });
 
             modelBuilder.Entity("soft.square.net.Readers.Api.Data.InboxRow", b =>

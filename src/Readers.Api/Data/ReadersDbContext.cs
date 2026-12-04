@@ -19,6 +19,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
     public DbSet<LabelRow> Labels => Set<LabelRow>();
     public DbSet<PendingPurgeRow> PendingPurges => Set<PendingPurgeRow>();
     public DbSet<FormatStatRow> FormatStats => Set<FormatStatRow>();
+    public DbSet<ConceptRow> Concepts => Set<ConceptRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -27,6 +28,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
             e.ToTable("documents");
             e.HasKey(x => new { x.TenantId, x.PublicId, x.Culture });
             e.Property(x => x.Data).HasColumnType("jsonb");
+            e.Property(x => x.Blocks).HasColumnType("jsonb");
             e.HasIndex(x => new { x.TenantId, x.Culture, x.PublishedAt, x.PublicId });
             e.HasIndex(x => new { x.TenantId, x.SectionId, x.Culture, x.PublishedAt, x.PublicId });
         });
@@ -82,6 +84,14 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
             e.ToTable("format_stats");
             e.HasKey(x => new { x.TenantId, x.Day, x.Kind, x.Category, x.Device, x.Format });
             e.HasIndex(x => x.Day);
+        });
+
+        model.Entity<ConceptRow>(e =>
+        {
+            e.ToTable("concepts");
+            e.HasKey(x => new { x.TenantId, x.ConceptId });
+            e.Property(x => x.Labels).HasColumnType("jsonb");
+            e.Property(x => x.Related).HasColumnType("jsonb");
         });
 
         // snake_case columns.

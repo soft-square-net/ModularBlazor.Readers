@@ -43,7 +43,7 @@ public static class TenantResolution
                 else
                     context.Items[RefusalKey] = StatusCodes.Status401Unauthorized;
             }
-            else if (await directory.ByHostAsync(context.Request.Host.Host, context.RequestAborted) is { } site)
+            else if (await directory.ByHostAsync(SiteHost(context), context.RequestAborted) is { } site)
             {
                 context.Items[TenantKey] = new TenantContext(site.TenantId, site, false);
             }
@@ -57,6 +57,13 @@ public static class TenantResolution
         }
         await next(context);
     });
+
+    /// <summary>The site an app names in <c>X-Readers-Site</c>, else the request's own host.</summary>
+    private static string SiteHost(HttpContext context)
+    {
+        var named = context.Request.Headers[ReadersOptions.SiteHeader].ToString().Trim().TrimEnd('.').ToLowerInvariant();
+        return named.Length is > 0 and <= 253 && Uri.CheckHostName(named) != UriHostNameType.Unknown ? named : context.Request.Host.Host;
+    }
 
     public static IApplicationBuilder RequireTenant(this IApplicationBuilder app) => app.Use(async (context, next) =>
     {
@@ -93,7 +100,7 @@ public sealed class TenantCorsPolicyProvider(IOptions<ReadersOptions> options) :
                 && (uri.Scheme == Uri.UriSchemeHttps || (allowHttp && uri.Scheme == Uri.UriSchemeHttp))
                 && hosts.Contains(uri.IdnHost.ToLowerInvariant()))
             .WithMethods(HttpMethods.Get, HttpMethods.Head)
-            .WithHeaders("Accept", "Accept-Language", "If-None-Match", "Content-Type")
+            .WithHeaders("Accept", "Accept-Language", "If-None-Match", "Content-Type", ReadersOptions.SiteHeader)
             .WithExposedHeaders("ETag", "Location")
             .SetPreflightMaxAge(TimeSpan.FromMinutes(10))
             .Build();

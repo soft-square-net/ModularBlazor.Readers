@@ -109,6 +109,7 @@ var api = app.MapGroup(TenantResolution.ApiPrefix).CacheOutput(ReadersCachePolic
 PostEndpoints.Map(api);
 ListEndpoints.Map(api);
 SitemapEndpoints.Map(api);
+AppEndpoints.Map(api);
 // Not output-cached: a beacon writes, the aggregates are for one server caller.
 soft.square.net.Readers.Api.Formats.FormatEndpoints.Map(app);
 app.MapReadersHealth();
