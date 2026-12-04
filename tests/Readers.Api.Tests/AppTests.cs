@@ -234,4 +234,61 @@ public sealed class AppTests(Containers containers)
         await Assert.ThrowsAsync<InvalidEventException>(() =>
             site.SendAsync(ReaderEventTypes.ConceptsChanged, new ConceptsChanged([])));
     }
+
+    private const string Fingerprint =
+        "14:6d:e9:83:c5:73:06:50:d8:ee:b9:95:2f:34:fc:64:16:a0:83:42:e6:1d:be:a8:8a:04:96:b2:3f:cf:44:e5";
+
+    [Fact]
+    public async Task A_site_with_apps_answers_the_app_link_files_at_its_root()
+    {
+        var tenant = "t" + Guid.NewGuid().ToString("n")[..12];
+        await using var app = new ReadersApp(containers, new()
+        {
+            ["Readers:RateLimit:Enabled"] = "false",
+            [$"Readers:Apps:{tenant}:AndroidPackage"] = "net.example.news",
+            [$"Readers:Apps:{tenant}:AndroidSha256:0"] = Fingerprint,
+            [$"Readers:Apps:{tenant}:IosAppIds:0"] = "ABCDE12345.net.example.news",
+        });
+        var site = new TestSite(app, tenant, tenant + ".example.test");
+        await site.SettingsAsync([site.Host]);
+
+        var android = await site.GetAsync("/.well-known/assetlinks.json");
+        Assert.Equal(HttpStatusCode.OK, android.StatusCode);
+        Assert.Equal("application/json", android.Content.Headers.ContentType?.MediaType);
+        var statement = JsonDocument.Parse(await android.Content.ReadAsStringAsync(Ct)).RootElement[0];
+        Assert.Equal("delegate_permission/common.handle_all_urls", statement.GetProperty("relation")[0].GetString());
+        var target = statement.GetProperty("target");
+        Assert.Equal("android_app", target.GetProperty("namespace").GetString());
+        Assert.Equal("net.example.news", target.GetProperty("package_name").GetString());
+        Assert.Equal(Fingerprint.ToUpperInvariant(), target.GetProperty("sha256_cert_fingerprints")[0].GetString());
+
+        var apple = await site.GetAsync("/.well-known/apple-app-site-association");
+        Assert.Equal(HttpStatusCode.OK, apple.StatusCode);
+        Assert.Equal("application/json", apple.Content.Headers.ContentType?.MediaType);
+        var details = JsonDocument.Parse(await apple.Content.ReadAsStringAsync(Ct)).RootElement
+            .GetProperty("applinks").GetProperty("details")[0];
+        Assert.Equal("ABCDE12345.net.example.news", details.GetProperty("appIDs")[0].GetString());
+        var components = details.GetProperty("components").EnumerateArray().ToList();
+        Assert.Contains(components, c => c.GetProperty("/").GetString() == "/v1/*" && c.GetProperty("exclude").GetBoolean());
+        Assert.Equal("*", components[^1].GetProperty("/").GetString());
+
+        // Another site of the same service has no apps; an unknown host is not a site.
+        var other = await CreateAsync(app);
+        Assert.Equal(HttpStatusCode.NotFound, await other.StatusAsync("/.well-known/assetlinks.json"));
+        Assert.Equal(HttpStatusCode.NotFound, await other.StatusAsync("/.well-known/apple-app-site-association"));
+        var unknown = await site.RequestAsync(HttpMethod.Get, "/.well-known/assetlinks.json", "nobody.example.test");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_app_entry_that_is_not_valid_stops_the_service_at_start()
+    {
+        await using var app = new ReadersApp(containers, new()
+        {
+            ["Readers:Apps:t1:AndroidPackage"] = "net.example.news",
+            ["Readers:Apps:t1:AndroidSha256:0"] = "not-a-fingerprint",
+        });
+        var error = Assert.ThrowsAny<Exception>(() => app.Services);
+        Assert.Contains("Readers:Apps", error.ToString());
+    }
 }

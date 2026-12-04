@@ -43,7 +43,12 @@ Then open `http://demo.localhost:5610/v1/home?culture=ar` (or `en`). The second 
 The other steps are `publish.ps1 update` (the old address answers 301), `rename` (the section's name) and `unpublish`
 (410). `run-api.ps1 -Direct` skips the bridge and consumes the on-prem broker's own exchange.
 
-Ports (loopback only): API 5610, Postgres 55610, Redis 55611, cloud RabbitMQ 55612/55613, on-prem RabbitMQ 55614/55615.
+Search runs against the playground's OpenSearch: `POST http://demo.localhost:5610/v1/search` with
+`{"q": "البطولة", "culture": "ar"}`. The first search of a site makes its index and queues its posts. `run-api.ps1 -NoSearch`
+runs without it (search answers 503).
+
+Ports (loopback only): API 5610, Postgres 55610, Redis 55611, cloud RabbitMQ 55612/55613, on-prem RabbitMQ 55614/55615,
+OpenSearch 55616 (security plugin off, so loopback only).
 `up.ps1` writes random passwords to `playground/.env`, which git ignores. To remove everything:
 `docker compose --project-directory playground down -v`.
 
@@ -69,6 +74,7 @@ it is read exactly like the host, so it needs no secret and grants nothing more.
 | `GET /v1/sitemap.xml`, `/v1/news-sitemap.xml` | Addresses on the site's first host; news covers 48 hours |
 | `POST /v1/search` | Federated search (see "Search"); `503` when search is not configured or OpenSearch is away |
 | `GET /v1/search/suggest?q=&culture=` | `{topics: [{id, label}], posts: [{publicId, title}]}` as the reader types; at most 5 of each |
+| `GET /.well-known/assetlinks.json`, `/.well-known/apple-app-site-association` | At the site host's root: the files that open the site's links in its apps (see "App links"); `404` when the tenant has none |
 | `GET /health/live`, `/health/ready` | Ready needs Postgres and Redis; without the broker or OpenSearch it is `Degraded` (reads still work) |
 
 Without `culture`, the browser's `Accept-Language` chooses, then the site's default culture. `ar-EG` falls back to `ar`.
@@ -133,6 +139,26 @@ read model's current cards, so a removed post never shows even while the index c
   index is made, and all its posts queued, the first time search sees it. The code is in `src/Readers.Search`, with no
   web or database dependency, ready to move into Module.Search.
 
+### App links
+
+A site's links open in its Android and iOS apps when its hosts answer two files, which Readers.Api serves from
+`Readers:Apps:{tenant}`:
+
+```jsonc
+"Readers": { "Apps": { "{tenant}": {
+  "AndroidPackage": "net.example.news",
+  "AndroidSha256": [ "AB:CD:…" ],          // the app signing key's SHA-256 (Play Console → App signing), 32 bytes
+  "IosAppIds": [ "ABCDE12345.net.example.news" ] // {TeamId}.{BundleId}
+} } }
+```
+
+- `/.well-known/assetlinks.json` (Android, `handle_all_urls`) and `/.well-known/apple-app-site-association` (iOS; every
+  path except `/v1/*`, `/.well-known/*`, the sitemaps and `robots.txt`). Both are `application/json`, cached like the
+  rest, `404` for a tenant without that app. A bad entry stops the service at start.
+- Whatever answers the site's hosts (CDN, Site) must send these two paths to Readers.Api **without a redirect**, with the
+  site's host (or `X-Tenant` + `X-Readers-Key`).
+- The app declares the host: Android in its manifest (`autoVerify`), iOS in its `applinks:` associated domain.
+
 ### Caching
 
 - A post's `ETag` is `"{publicId}-{culture}-{version}"`, with `.{n}` added after the n-th rename since that version. A
@@ -181,6 +207,7 @@ read model's current cards, so a removed post never shows even while the index c
 | `ConnectionStrings:opensearch` | `http(s)://user:password@host:9200`; empty turns search off | |
 | `Readers:Search:IndexPrefix` | Index names start with it | `readers` |
 | `Readers:Search:ConceptCacheDuration` | How long concept labels are kept in memory for query expansion | `00:01:00` |
+| `Readers:Apps:{tenant}` | The tenant's apps for the app-link files (see "App links") | none |
 | `Readers:Search:Refresh` | Wait until each write is searchable (tests only) | `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Exports traces, metrics and logs | off |
 

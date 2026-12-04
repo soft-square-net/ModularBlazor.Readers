@@ -25,6 +25,8 @@ builder.Services.AddOptions<ReadersOptions>()
     .Bind(configuration.GetSection(ReadersOptions.Section))
     .Validate(o => o.ServerSecret.Length is 0 or >= ReadersOptions.MinSecretLength,
         $"Readers:ServerSecret must be empty or at least {ReadersOptions.MinSecretLength} characters.")
+    .Validate(o => o.Apps.All(a => a.Value.Problem() is null),
+        "Readers:Apps has an entry that is not valid: each needs a valid AndroidPackage with AndroidSha256, and/or IosAppIds.")
     .ValidateOnStart();
 builder.Services.AddSingleton(TimeProvider.System);
 
@@ -131,6 +133,7 @@ ListEndpoints.Map(api);
 SitemapEndpoints.Map(api);
 AppEndpoints.Map(api);
 SearchEndpoints.Map(api);
+AppLinks.Map(app);
 app.MapReadersHealth();
 
 app.Run();

@@ -26,6 +26,37 @@ public sealed class ReadersOptions
     public DatabaseOptions Database { get; set; } = new();
     public ProxyOptions Proxy { get; set; } = new();
     public SearchOptions Search { get; set; } = new();
+
+    /// <summary>
+    /// The native apps of each tenant, keyed by tenant id: the site's hosts then answer
+    /// <c>/.well-known/assetlinks.json</c> and <c>/.well-known/apple-app-site-association</c>, so links to the site open in
+    /// its app. A tenant without an entry answers 404.
+    /// </summary>
+    public Dictionary<string, AppIdentity> Apps { get; set; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>A tenant's apps, as the stores know them. Nothing here is secret.</summary>
+public sealed class AppIdentity
+{
+    /// <summary>The Android application id, e.g. <c>net.example.news</c>.</summary>
+    public string? AndroidPackage { get; set; }
+    /// <summary>SHA-256 fingerprints of the signing certificates (<c>AB:CD:…</c>, 32 bytes), Play's app signing key first.</summary>
+    public string[] AndroidSha256 { get; set; } = [];
+    /// <summary>iOS app ids: <c>{TeamId}.{BundleId}</c>.</summary>
+    public string[] IosAppIds { get; set; } = [];
+
+    /// <summary>Why the entry cannot be served, or null.</summary>
+    public string? Problem()
+    {
+        if (AndroidPackage is not null && !Reading.AppLinks.IsAndroidPackage(AndroidPackage))
+            return $"'{AndroidPackage}' is not an Android application id.";
+        if (AndroidPackage is not null && AndroidSha256.Length == 0) return "AndroidSha256 is required with AndroidPackage.";
+        if (AndroidSha256.FirstOrDefault(f => !Reading.AppLinks.IsFingerprint(f)) is { } fingerprint)
+            return $"'{fingerprint}' is not a SHA-256 fingerprint (32 bytes as AB:CD:…).";
+        if (IosAppIds.FirstOrDefault(id => !Reading.AppLinks.IsIosAppId(id)) is { } appId)
+            return $"'{appId}' is not an iOS app id ({{TeamId}}.{{BundleId}}).";
+        return null;
+    }
 }
 
 public sealed class IngestOptions
