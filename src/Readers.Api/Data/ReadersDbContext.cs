@@ -18,6 +18,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
     public DbSet<SiteHostRow> SiteHosts => Set<SiteHostRow>();
     public DbSet<LabelRow> Labels => Set<LabelRow>();
     public DbSet<PendingPurgeRow> PendingPurges => Set<PendingPurgeRow>();
+    public DbSet<ConceptRow> Concepts => Set<ConceptRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -26,6 +27,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
             e.ToTable("documents");
             e.HasKey(x => new { x.TenantId, x.PublicId, x.Culture });
             e.Property(x => x.Data).HasColumnType("jsonb");
+            e.Property(x => x.Blocks).HasColumnType("jsonb");
             e.HasIndex(x => new { x.TenantId, x.Culture, x.PublishedAt, x.PublicId });
             e.HasIndex(x => new { x.TenantId, x.SectionId, x.Culture, x.PublishedAt, x.PublicId });
         });
@@ -75,6 +77,14 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
             e.ToTable("pending_purges");
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.DueAt);
+        });
+
+        model.Entity<ConceptRow>(e =>
+        {
+            e.ToTable("concepts");
+            e.HasKey(x => new { x.TenantId, x.ConceptId });
+            e.Property(x => x.Labels).HasColumnType("jsonb");
+            e.Property(x => x.Related).HasColumnType("jsonb");
         });
 
         // snake_case columns.

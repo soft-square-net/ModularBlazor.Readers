@@ -109,6 +109,7 @@ var api = app.MapGroup(TenantResolution.ApiPrefix).CacheOutput(ReadersCachePolic
 PostEndpoints.Map(api);
 ListEndpoints.Map(api);
 SitemapEndpoints.Map(api);
+AppEndpoints.Map(api);
 app.MapReadersHealth();
 
 app.Run();

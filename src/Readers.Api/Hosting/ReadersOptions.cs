@@ -6,6 +6,11 @@ public sealed class ReadersOptions
     public const string Section = "Readers";
     public const string TenantHeader = "X-Tenant";
     public const string SecretHeader = "X-Readers-Key";
+    /// <summary>
+    /// A site host named by an app that calls a shared API host (not the site's own): resolved exactly like
+    /// <c>Host</c>, so it needs no secret and grants nothing more.
+    /// </summary>
+    public const string SiteHeader = "X-Readers-Site";
     public const int MinSecretLength = 32;
 
     /// <summary>

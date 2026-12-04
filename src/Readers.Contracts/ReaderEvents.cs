@@ -13,6 +13,8 @@ public static class ReaderEventTypes
     public const string SiteSettingsChanged = "readers.site-settings-changed.v1";
     /// <summary>Used from phase R3; R1 accepts and ignores it.</summary>
     public const string Breaking = "readers.breaking.v1";
+    /// <summary>The labels of Keywords concepts, for search (M0): synonyms and concept expansion.</summary>
+    public const string ConceptsChanged = "readers.concepts-changed.v1";
 
     public const string SiteSubject = "site";
     public static string PostSubject(string publicId) => $"post:{publicId}";
@@ -51,6 +53,11 @@ public record ReaderDocument
     public ReaderSeo? Seo { get; init; }
     /// <summary>Earlier addresses of this post in this culture; they answer 301.</summary>
     public IReadOnlyList<string> RedirectsFrom { get; init; } = [];
+    /// <summary>An archived post is public but frozen: it stays readable and searchable, in the Archive scope.</summary>
+    public bool Archived { get; init; }
+    public DateTimeOffset? ArchivedAt { get; init; }
+    /// <summary>Estimated minutes to read the body in this culture; null when unknown.</summary>
+    public int? ReadingMinutes { get; init; }
 }
 
 /// <summary>Data of <c>readers.document-upserted.v1</c>.</summary>
@@ -65,13 +72,21 @@ public sealed record ReaderCategory(string Id, string Name, bool Primary);
 
 public sealed record ReaderKeyword(int ConceptId, string Label);
 
-public sealed record ReaderMedia(string Id, string Url, string? Alt, int? Width, int? Height, string? Role)
+/// <param name="Sizes">Resized copies (Storage renditions), smallest first; null or empty when there are none.</param>
+public sealed record ReaderMedia(
+    string Id, string Url, string? Alt, int? Width, int? Height, string? Role, IReadOnlyList<ReaderImageSize>? Sizes = null)
 {
     public const string LeadRole = "lead";
 }
 
-/// <summary>ContentDesigner's rendered views; null (or a null member) when there is none.</summary>
-public sealed record ReaderViews(string? Html, string? Amp);
+/// <summary>One rendition of an image: its own immutable URL.</summary>
+public sealed record ReaderImageSize(int Width, int Height, string Url);
+
+/// <summary>
+/// The rendered views; null (or a null member) when there is none. <see cref="Blocks"/> is the post body as structured
+/// blocks for native apps (<c>{"v":1,"blocks":[...]}</c>, see README "Blocks"); the cloud stores it as it comes.
+/// </summary>
+public sealed record ReaderViews(string? Html, string? Amp, JsonElement? Blocks = null);
 
 public sealed record ReaderSeo(string? Description, string? Canonical, JsonElement? JsonLd);
 
@@ -101,9 +116,33 @@ public sealed record SiteSettingsChanged(
     string DefaultCulture,
     IReadOnlyList<string> Cultures,
     IReadOnlyDictionary<string, string>? Name,
-    SiteCdn? Cdn);
+    SiteCdn? Cdn,
+    SiteBranding? Branding = null,
+    IReadOnlyList<SiteNavItem>? Navigation = null);
 
 public sealed record SiteCdn(string PurgeKind);
+
+/// <summary>What apps and frontends draw the site with. Colors are <c>#RRGGBB</c>; the logo an https URL.</summary>
+public sealed record SiteBranding(string? LogoUrl, string? PrimaryColor, string? AccentColor);
+
+/// <summary>One entry of the site's main navigation, in order: a section or a category, with its names by culture.</summary>
+public sealed record SiteNavItem(string Kind, string Id, IReadOnlyDictionary<string, string> Names)
+{
+    public const string Section = "section";
+    public const string Category = "category";
+}
+
+/// <summary>Data of <c>readers.concepts-changed.v1</c>: the current state of some concepts (a batch, newest wins).</summary>
+public sealed record ConceptsChanged(IReadOnlyList<ReaderConcept> Concepts);
+
+/// <summary>
+/// One Keywords concept as search needs it: labels by culture, related concept ids, and whether it is retired (a retired
+/// concept is dropped from search expansion; posts keep their tags).
+/// </summary>
+public sealed record ReaderConcept(int Id, IReadOnlyDictionary<string, ConceptLabels> Labels, IReadOnlyList<int>? Related, bool Retired = false);
+
+/// <summary>Preferred names, synonyms (alternate) and search-only misspellings (hidden) in one culture.</summary>
+public sealed record ConceptLabels(IReadOnlyList<string>? Preferred, IReadOnlyList<string>? Alternate, IReadOnlyList<string>? Hidden);
 
 /// <summary>Data of <c>readers.breaking.v1</c> (phase R3).</summary>
 public sealed record BreakingNews(string Id, string PublicId, string Culture, string Title, string Url, DateTimeOffset SentAt, string SentBy);

@@ -13,7 +13,7 @@ namespace soft.square.net.Readers.Api.Reading;
 /// <summary>One post in a list.</summary>
 internal sealed record PostCard(
     string PublicId, string Title, string? Summary, string Permalink, ReaderMedia? LeadMedia, DateTimeOffset PublishedAt,
-    ReaderRef? Section);
+    ReaderRef? Section, string Kind, int? ReadingMinutes, bool Archived);
 
 /// <param name="Next">The cursor of the next page; null on the last one.</param>
 internal sealed record PostPage(IReadOnlyList<PostCard> Items, string? Next);
@@ -50,6 +50,13 @@ internal static class ListEndpoints
                 ? Task.FromResult(ApiResponses.NotFound(context))
                 : PageAsync(context, db, SurrogateKeys.Author(id), documents => Tagged(db, documents, DocumentTagRow.Author, id),
                     culture, cursor, take, ct)).WithName("Readers_AuthorPosts");
+
+        api.MapGet("/categories/{id}/posts", (HttpContext context, ReadersDbContext db, string id, string? culture, string? cursor,
+            int? take, CancellationToken ct) =>
+            !EventRules.IsId(id)
+                ? Task.FromResult(ApiResponses.NotFound(context))
+                : PageAsync(context, db, SurrogateKeys.Category(id), documents => Tagged(db, documents, DocumentTagRow.Category, id),
+                    culture, cursor, take, ct)).WithName("Readers_CategoryPosts");
     }
 
     private static IQueryable<DocumentRow> Tagged(ReadersDbContext db, IQueryable<DocumentRow> documents, string kind, string refId) =>
@@ -95,7 +102,7 @@ internal static class ListEndpoints
     }
 
     /// <summary>A list is in one culture: the one asked for, or the best of the browser's among the site's, or the site's.</summary>
-    private static string? ListCulture(HttpContext context, string? culture)
+    internal static string? ListCulture(HttpContext context, string? culture)
     {
         var settings = context.Tenant().Site?.Settings;
         if (culture is not null)
@@ -104,10 +111,10 @@ internal static class ListEndpoints
         return settings is null ? null : Cultures.Match(preferred, settings.Cultures.ToList()) ?? settings.DefaultCulture;
     }
 
-    private static PostCard Card(ReaderDocument document) => new(
+    internal static PostCard Card(ReaderDocument document) => new(
         document.PublicId, document.Title, document.Summary, document.Permalink,
         document.Media.FirstOrDefault(m => string.Equals(m.Role, ReaderMedia.LeadRole, StringComparison.OrdinalIgnoreCase)),
-        document.PublishedAt, document.Section);
+        document.PublishedAt, document.Section, document.Kind, document.ReadingMinutes, document.Archived);
 
     private static string WriteCursor(DateTimeOffset published, string publicId) =>
         Base64Url.EncodeToString(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{published.UtcTicks}|{publicId}")));

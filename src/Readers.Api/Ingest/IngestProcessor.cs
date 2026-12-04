@@ -76,6 +76,8 @@ public sealed class IngestProcessor(
                 await RenameAsync(db, envelope, EventRules.Checked(EventRules.Read<TaxonomyChanged>(envelope)), keys, ct),
             ReaderEventTypes.SiteSettingsChanged =>
                 await SiteAsync(db, envelope, EventRules.Checked(EventRules.Read<SiteSettingsChanged>(envelope)), keys, ct),
+            ReaderEventTypes.ConceptsChanged =>
+                await ConceptsAsync(db, envelope, EventRules.Checked(EventRules.Read<ConceptsChanged>(envelope)), ct),
             _ => IngestResult.Ignored
         };
 
@@ -148,6 +150,8 @@ public sealed class IngestProcessor(
         row.Data = Serialize(document);
         row.Html = NullIfEmpty(upsert.Views?.Html);
         row.Amp = NullIfEmpty(upsert.Views?.Amp);
+        row.Blocks = upsert.Views?.Blocks is { ValueKind: JsonValueKind.Object } blocks ? blocks.GetRawText() : null;
+        row.Archived = document.Archived;
 
         var tags = Tags(tenant, id, culture, document);
         db.DocumentTags.AddRange(tags);
@@ -158,6 +162,7 @@ public sealed class IngestProcessor(
         keys.Add(SurrogateKeys.Post(id));
         keys.Add(SurrogateKeys.Home);
         keys.Add(SurrogateKeys.Sitemap);
+        keys.Add(SurrogateKeys.Sections);
         return IngestResult.Applied;
     }
 
@@ -225,6 +230,7 @@ public sealed class IngestProcessor(
         keys.Add(SurrogateKeys.Post(id));
         keys.Add(SurrogateKeys.Home);
         keys.Add(SurrogateKeys.Sitemap);
+        keys.Add(SurrogateKeys.Sections);
         return IngestResult.Applied;
     }
 
@@ -254,6 +260,7 @@ public sealed class IngestProcessor(
         {
             if (kind == DocumentTagRow.Keyword) keys.Add(SurrogateKeys.Topic(refId));
             if (kind == DocumentTagRow.Author) keys.Add(SurrogateKeys.Author(refId));
+            if (kind == DocumentTagRow.Category) keys.Add(SurrogateKeys.Category(refId));
         }
     }
 
@@ -295,6 +302,12 @@ public sealed class IngestProcessor(
             changed.Add(item.PublicId);
         }
 
+        if (change.Kind == TaxonomyChanged.Section && changed.Count > 0)
+        {
+            // Cards and the section list carry the section's name.
+            keys.Add(SurrogateKeys.Sections);
+            keys.Add(SurrogateKeys.Section(change.Id));
+        }
         if (changed.Count > MaxPostKeys) keys.Add(SurrogateKeys.Site);
         else if (changed.Count > 0)
         {
@@ -381,6 +394,38 @@ public sealed class IngestProcessor(
 
         keys.Add(SurrogateKeys.Site);
         return IngestResult.Applied;
+    }
+
+    // ---- concepts ----
+
+    /// <summary>Each concept of the batch replaces the stored one unless that came from a newer envelope.</summary>
+    private static async Task<IngestResult> ConceptsAsync(
+        ReadersDbContext db, IntegrationEnvelope envelope, ConceptsChanged change, CancellationToken ct)
+    {
+        var tenant = envelope.TenantId;
+        await LockTenantSharedAsync(db, tenant, ct);
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({tenant}, 4))", ct);
+
+        var occurred = envelope.OccurredAt.ToUniversalTime();
+        var ids = change.Concepts.Select(c => c.Id).ToList();
+        var stored = await db.Concepts.Where(c => c.TenantId == tenant && ids.Contains(c.ConceptId)).ToDictionaryAsync(c => c.ConceptId, ct);
+        var applied = false;
+        foreach (var concept in change.Concepts)
+        {
+            if (stored.TryGetValue(concept.Id, out var row) && occurred <= row.OccurredAt) continue;
+            if (row is null)
+            {
+                row = new ConceptRow { TenantId = tenant, ConceptId = concept.Id, Labels = "{}", Related = "[]" };
+                db.Concepts.Add(row);
+            }
+            row.Labels = JsonSerializer.Serialize(concept.Labels, Json);
+            row.Related = JsonSerializer.Serialize(concept.Related ?? [], Json);
+            row.Retired = concept.Retired;
+            row.OccurredAt = occurred;
+            applied = true;
+        }
+        // Concepts change search only; no response is cached from them.
+        return applied ? IngestResult.Applied : IngestResult.Stale;
     }
 
     private static string Serialize(ReaderDocument document) => JsonSerializer.Serialize<ReaderDocument>(document, Json);

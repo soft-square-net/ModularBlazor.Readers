@@ -55,6 +55,39 @@ namespace soft.square.net.Readers.Api.Data.Migrations
                     b.ToTable("addresses", (string)null);
                 });
 
+            modelBuilder.Entity("soft.square.net.Readers.Api.Data.ConceptRow", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasColumnType("text")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("ConceptId")
+                        .HasColumnType("integer")
+                        .HasColumnName("concept_id");
+
+                    b.Property<string>("Labels")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("labels");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Related")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("related");
+
+                    b.Property<bool>("Retired")
+                        .HasColumnType("boolean")
+                        .HasColumnName("retired");
+
+                    b.HasKey("TenantId", "ConceptId");
+
+                    b.ToTable("concepts", (string)null);
+                });
+
             modelBuilder.Entity("soft.square.net.Readers.Api.Data.DocumentRow", b =>
                 {
                     b.Property<string>("TenantId")
@@ -72,6 +105,14 @@ namespace soft.square.net.Readers.Api.Data.Migrations
                     b.Property<string>("Amp")
                         .HasColumnType("text")
                         .HasColumnName("amp");
+
+                    b.Property<bool>("Archived")
+                        .HasColumnType("boolean")
+                        .HasColumnName("archived");
+
+                    b.Property<string>("Blocks")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("blocks");
 
                     b.Property<string>("Data")
                         .IsRequired()

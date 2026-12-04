@@ -10,7 +10,7 @@ namespace soft.square.net.Readers.Api.Reading;
 /// <summary>Resolving an address, and one post as JSON, HTML or AMP.</summary>
 internal static class PostEndpoints
 {
-    private enum View { Json, Html, Amp }
+    private enum View { Json, Html, Amp, Blocks }
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -21,6 +21,8 @@ internal static class PostEndpoints
             PostAsync(context, db, publicId, culture, View.Html, ct)).WithName("Readers_GetPostHtml");
         api.MapGet("/posts/{publicId}/amp", (HttpContext context, ReadersDbContext db, string publicId, string? culture, CancellationToken ct) =>
             PostAsync(context, db, publicId, culture, View.Amp, ct)).WithName("Readers_GetPostAmp");
+        api.MapGet("/posts/{publicId}/blocks", (HttpContext context, ReadersDbContext db, string publicId, string? culture, CancellationToken ct) =>
+            PostAsync(context, db, publicId, culture, View.Blocks, ct)).WithName("Readers_GetPostBlocks");
     }
 
     /// <summary>
@@ -110,7 +112,7 @@ internal static class PostEndpoints
                 d.Version,
                 d.Revision,
                 Data = view == View.Json ? d.Data : null,
-                Markup = view == View.Html ? d.Html : view == View.Amp ? d.Amp : null
+                Markup = view == View.Html ? d.Html : view == View.Amp ? d.Amp : view == View.Blocks ? d.Blocks : null
             })
             .FirstOrDefaultAsync(ct);
         if (row is null) return ApiResponses.NotFound(context, "The post was not found.");
@@ -122,6 +124,8 @@ internal static class PostEndpoints
             context.Response.Headers.ContentLanguage = chosen;
             if (view == View.Json)
                 return Results.Json(IngestProcessor.Deserialize(row.Data!), ApiResponses.Json);
+            if (view == View.Blocks)
+                return Results.Text(row.Markup, "application/json", Encoding.UTF8);
             // The fragment is for the site to place in its page; opened here by a browser it must run nothing.
             if (view == View.Html) context.Response.Headers.ContentSecurityPolicy = "sandbox; script-src 'none'";
             return Results.Text(row.Markup, "text/html", Encoding.UTF8);
@@ -129,7 +133,7 @@ internal static class PostEndpoints
     }
 
     /// <summary>The cultures to try, best first: the one asked for, or the browser's and then the site's.</summary>
-    private static IEnumerable<string> Wanted(HttpContext context, string? culture)
+    internal static IEnumerable<string> Wanted(HttpContext context, string? culture)
     {
         if (culture is not null) return [culture];
         var preferred = Cultures.Preferred(context.Request);

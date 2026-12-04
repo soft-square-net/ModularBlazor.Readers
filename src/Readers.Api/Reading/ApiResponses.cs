@@ -57,6 +57,7 @@ internal static class ApiResponses
         headers["Surrogate-Key"] = string.Join(' ', all);
         headers.Append(HeaderNames.Vary, "Origin");
         headers.Append(HeaderNames.Vary, ReadersOptions.TenantHeader);
+        headers.Append(HeaderNames.Vary, ReadersOptions.SiteHeader);
         if (!context.Request.Query.ContainsKey("culture")) headers.Append(HeaderNames.Vary, HeaderNames.AcceptLanguage);
 
         if (context.Features.Get<IOutputCacheFeature>()?.Context is { } output)
