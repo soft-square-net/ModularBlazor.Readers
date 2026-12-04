@@ -13,7 +13,9 @@ using soft.square.net.Readers.Api.Data;
 using soft.square.net.Readers.Api.Hosting;
 using soft.square.net.Readers.Api.Ingest;
 using soft.square.net.Readers.Api.Reading;
+using soft.square.net.Readers.Api.Search;
 using soft.square.net.Readers.Api.Tenancy;
+using soft.square.net.Readers.Search;
 using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -61,11 +63,29 @@ if (!string.IsNullOrWhiteSpace(broker))
     builder.Services.AddHostedService<RabbitMqIngest>();
 }
 
+// Search: on when an OpenSearch address is set.
+var opensearch = configuration.GetConnectionString("opensearch");
+var searchEnabled = !string.IsNullOrWhiteSpace(opensearch);
+builder.Services.AddSingleton(new SearchSwitch(searchEnabled));
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ConceptCache>();
+if (searchEnabled)
+{
+    builder.Services.AddSingleton(_ => new OpenSearchClient(new HttpClient(
+        new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+    {
+        BaseAddress = new Uri(opensearch!.TrimEnd('/') + "/"),
+        Timeout = TimeSpan.FromSeconds(10)
+    }));
+    builder.Services.AddSingleton<SearchIndexer>();
+    builder.Services.AddHostedService<SearchWorker>();
+}
+
 builder.Services.AddCors();
 builder.Services.AddSingleton<ICorsPolicyProvider, TenantCorsPolicyProvider>();
 builder.Services.AddReadersRateLimiting();
 builder.Services.AddProblemDetails();
-builder.Services.AddReadersHealth(ingest: !string.IsNullOrWhiteSpace(broker));
+builder.Services.AddReadersHealth(ingest: !string.IsNullOrWhiteSpace(broker), search: searchEnabled);
 
 var telemetry = builder.Services.AddOpenTelemetry()
     .WithTracing(t => t.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddSource(Telemetry.Name, "Npgsql"))
@@ -110,6 +130,7 @@ PostEndpoints.Map(api);
 ListEndpoints.Map(api);
 SitemapEndpoints.Map(api);
 AppEndpoints.Map(api);
+SearchEndpoints.Map(api);
 app.MapReadersHealth();
 
 app.Run();
