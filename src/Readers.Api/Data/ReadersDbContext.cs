@@ -18,6 +18,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
     public DbSet<SiteHostRow> SiteHosts => Set<SiteHostRow>();
     public DbSet<LabelRow> Labels => Set<LabelRow>();
     public DbSet<PendingPurgeRow> PendingPurges => Set<PendingPurgeRow>();
+    public DbSet<FormatStatRow> FormatStats => Set<FormatStatRow>();
     public DbSet<ConceptRow> Concepts => Set<ConceptRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
@@ -77,6 +78,12 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
             e.ToTable("pending_purges");
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.DueAt);
+        });
+        model.Entity<FormatStatRow>(e =>
+        {
+            e.ToTable("format_stats");
+            e.HasKey(x => new { x.TenantId, x.Day, x.Kind, x.Category, x.Device, x.Format });
+            e.HasIndex(x => x.Day);
         });
 
         model.Entity<ConceptRow>(e =>

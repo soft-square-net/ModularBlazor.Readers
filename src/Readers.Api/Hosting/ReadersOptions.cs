@@ -25,6 +25,18 @@ public sealed class ReadersOptions
     public CorsSettings Cors { get; set; } = new();
     public DatabaseOptions Database { get; set; } = new();
     public ProxyOptions Proxy { get; set; } = new();
+    public FormatOptions Formats { get; set; } = new();
+}
+
+/// <summary>Formatter F3: the reading counts of formats.</summary>
+public sealed class FormatOptions
+{
+    /// <summary>A row of the aggregates is served only from this many views on: small counts could single out a reader.</summary>
+    public int MinImpressions { get; set; } = 30;
+    /// <summary>Days the counts are kept.</summary>
+    public int RetentionDays { get; set; } = 400;
+    /// <summary>Beacons one client address may send a minute (per replica).</summary>
+    public int BeaconsPerMinute { get; set; } = 30;
 }
 
 public sealed class IngestOptions

@@ -68,6 +68,20 @@ dotnet test ModularBlazor.Readers.slnx
 | `GET /v1/sitemap.xml` و`/v1/news-sitemap.xml` | خريطة الموقع على المضيف الأول؛ خريطة الأخبار تغطي 48 ساعة |
 | `GET /health/live` و`/health/ready` | الجاهزية تتطلب Postgres وRedis؛ بغياب الوسيط تكون `Degraded` وتستمر القراءة |
 
+### صيغ القراءة (القياس)
+
+المرحلة F3 من المنسّق المخصّص. قد تعرض صفحة الخبر في الموقع **صيغة** أخرى (عرض صفحة من DynamicFields، `full` أو
+`full-{name}`)، وفي وضع الموافقة `measure` من إعدادات الموقع يرسل متصفح القارئ الموافق إشارة واحدة لكل مشاهدة. لا شيء
+يعرّف القارئ: لا معرّف ولا ملف تعريف ارتباط، وعنوان العميل لا يُستخدم إلا لحد المعدّل.
+
+| الطلب | الرد |
+|---|---|
+| `POST /v1/formats/beacon` | بلا مصادقة؛ `text/plain` أو JSON بحجم 1 كيلوبايت على الأكثر: `{publicId, format, device, depthBucket, completed}` (‏`device` هو mobile أو tablet أو desktop؛ و`depthBucket` من 0 لأقل من 25% إلى 4 لنهاية الصفحة). يرد `204` حتى عند تجاهلها (وضع آخر، أو صيغة غير مسموح بها، أو خبر مجهول)، و`400` للطلب المشوَّه، و`429` فوق `Readers:Formats:BeaconsPerMinute` لكل عنوان. المستأجر من اسم المضيف وإلا من `Origin` |
+| `GET /v1/formats/aggregates?since=yyyy-MM-dd` | للخوادم فقط (`X-Tenant` مع `X-Readers-Key`). ‏`{minImpressions, items: [{day, kind, category, device, format, impressions, completions, depth[5]}]}` لكل يوم × نوع الخبر × القسم الأساسي × الجهاز × الصيغة، ولا تظهر إلا الصفوف التي بلغت `Readers:Formats:MinImpressions` مشاهدة. القيمة الافتراضية لـ`since` قبل 30 يومًا، و400 يوم على الأكثر |
+
+تُحفظ الصفوف `Readers:Formats:RetentionDays` يومًا. تصل إعدادات الصيغ في `readers.site-settings-changed.v1` بالشكل
+`formats: {consent, exploration, allowed}` (والموقع الذي تخلو إعداداته منها لا يُسجَّل له شيء).
+
 دون `culture` تختار لغة المتصفح `Accept-Language` ثم اللغة الافتراضية للموقع. وترجع `ar-EG` إلى `ar`.
 
 ### التخزين المؤقت
@@ -96,7 +110,7 @@ dotnet test ModularBlazor.Readers.slnx
 
 جدول الإعدادات الكامل في [README.md](README.md#configuration). أهمها: `ConnectionStrings:readers` و`:redis` (مطلوبة)،
 و`:rabbitmq`، و`Readers:ServerSecret` (32 حرفًا على الأقل)، و`Readers:Ingest:Exchange` ‏(`readers` خلف الجسر أو
-`integration` للربط المباشر). **خلف وكيل أو CDN** فعّل `Readers:Proxy:UseForwardedHeaders`، وإلا تشارك جميع القراء حدَّ
+`integration` للربط المباشر). وللصيغ: `Readers:Formats:MinImpressions` ‏(30) و`:RetentionDays` ‏(400) و`:BeaconsPerMinute` ‏(30). **خلف وكيل أو CDN** فعّل `Readers:Proxy:UseForwardedHeaders`، وإلا تشارك جميع القراء حدَّ
 عنوان واحد.
 
 ### الجسر في الإنتاج

@@ -111,6 +111,31 @@ public sealed class PendingPurgeRow
     public int Attempts { get; set; }
 }
 
+/// <summary>
+/// Consented, anonymous reading counts of one format (formatter F3): per tenant, UTC day, post kind, primary category,
+/// device class and format. Nothing names a reader, a post or an address.
+/// </summary>
+public sealed class FormatStatRow
+{
+    public required string TenantId { get; set; }
+    public DateOnly Day { get; set; }
+    public required string Kind { get; set; }
+    /// <summary>The post's primary category id, or empty.</summary>
+    public required string Category { get; set; }
+    /// <summary><c>mobile</c>, <c>tablet</c> or <c>desktop</c>.</summary>
+    public required string Device { get; set; }
+    public required string Format { get; set; }
+    public long Impressions { get; set; }
+    /// <summary>Views that reached 75 percent of the post.</summary>
+    public long Completions { get; set; }
+    /// <summary>Views by the depth they reached: under 25, 50, 75 and 100 percent, and the end.</summary>
+    public long Depth0 { get; set; }
+    public long Depth1 { get; set; }
+    public long Depth2 { get; set; }
+    public long Depth3 { get; set; }
+    public long Depth4 { get; set; }
+}
+
 /// <summary>A Keywords concept's labels, for search expansion. Newest envelope wins.</summary>
 public sealed class ConceptRow
 {

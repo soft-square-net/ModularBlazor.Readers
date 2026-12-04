@@ -13,6 +13,9 @@ namespace soft.square.net.Readers.Api.Hosting;
 /// </summary>
 internal static class RateLimiting
 {
+    /// <summary>The policy of the formats beacon: a fixed window per client address, on top of the global buckets.</summary>
+    public const string Beacon = "beacon";
+
     public static IServiceCollection AddReadersRateLimiting(this IServiceCollection services) => services.AddRateLimiter(limiter =>
     {
         limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -34,6 +37,18 @@ internal static class RateLimiting
                 Limits(context) is not { } limits || context.TenantOrNull() is not { } tenant
                     ? RateLimitPartition.GetNoLimiter("")
                     : Bucket("tenant:" + tenant.TenantId, limits.TenantBurst, limits.TenantPerSecond)));
+        limiter.AddPolicy(Beacon, context =>
+        {
+            var options = context.RequestServices.GetRequiredService<IOptions<ReadersOptions>>().Value;
+            return !options.RateLimit.Enabled
+                ? RateLimitPartition.GetNoLimiter("")
+                : RateLimitPartition.GetFixedWindowLimiter("beacon:" + Client(context.Connection.RemoteIpAddress), _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = Math.Max(1, options.Formats.BeaconsPerMinute),
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0
+                });
+        });
     });
 
     /// <summary>Null where nothing is limited: switched off, or not the API (health).</summary>
