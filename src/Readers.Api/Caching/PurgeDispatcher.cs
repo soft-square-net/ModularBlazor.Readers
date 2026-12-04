@@ -70,6 +70,9 @@ public sealed class PurgeWorker(
                 var before = time.GetUtcNow().AddDays(-options.Value.Ingest.InboxRetentionDays);
                 await scope.ServiceProvider.GetRequiredService<ReadersDbContext>()
                     .Inbox.Where(m => m.ReceivedAt < before).ExecuteDeleteAsync(stoppingToken);
+                var oldest = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime.AddDays(-options.Value.Formats.RetentionDays));
+                await scope.ServiceProvider.GetRequiredService<ReadersDbContext>()
+                    .FormatStats.Where(s => s.Day < oldest).ExecuteDeleteAsync(stoppingToken);
                 trimmed = time.GetUtcNow();
             }
             catch (Exception e) when (e is not OperationCanceledException)

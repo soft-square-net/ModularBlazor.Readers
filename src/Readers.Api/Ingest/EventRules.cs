@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using soft.square.net.Readers.Api.Formats;
 using soft.square.net.Readers.Api.Reading;
 using soft.square.net.Readers.Contracts;
 
@@ -99,8 +100,19 @@ internal static partial class EventRules
             Hosts = hosts,
             Cultures = cultures,
             DefaultCulture = Cultures.Key(s.DefaultCulture),
-            Name = s.Name ?? new Dictionary<string, string>()
+            Name = s.Name ?? new Dictionary<string, string>(),
+            Formats = s.Formats is null ? null : Checked(s.Formats)
         };
+    }
+
+    /// <summary>A known mode; the exploration share within 0 to 50 percent; only well-formed format keys.</summary>
+    public static SiteFormats Checked(SiteFormats f)
+    {
+        var consent = (f.Consent ?? "").Trim().ToLowerInvariant();
+        Require(SiteFormats.Modes.Contains(consent), "formats.consent is not off, contextual, personalized or measure.");
+        var allowed = Clean(f.Allowed).Select(k => k.Trim()).Where(FormatKeys.IsKey).Distinct(StringComparer.Ordinal)
+            .Take(FormatKeys.MaxAllowed).ToList();
+        return new SiteFormats(consent, Math.Clamp(f.Exploration, 0, FormatKeys.MaxExploration), allowed);
     }
 
     private static List<T> Clean<T>(IReadOnlyList<T>? items) => items?.Where(i => i is not null).ToList() ?? [];

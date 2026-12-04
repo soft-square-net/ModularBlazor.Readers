@@ -95,15 +95,36 @@ public sealed record TaxonomyChanged(string Kind, string Id, IReadOnlyDictionary
     public const string Author = "author";
 }
 
-/// <summary>Data of <c>readers.site-settings-changed.v1</c>. Secrets never travel in it.</summary>
+/// <summary>
+/// Data of <c>readers.site-settings-changed.v1</c>. Secrets never travel in it. <see cref="Formats"/> (formatter F3) is
+/// optional: without it the site is <see cref="SiteFormats.Contextual"/>.
+/// </summary>
 public sealed record SiteSettingsChanged(
     IReadOnlyList<string> Hosts,
     string DefaultCulture,
     IReadOnlyList<string> Cultures,
     IReadOnlyDictionary<string, string>? Name,
-    SiteCdn? Cdn);
+    SiteCdn? Cdn,
+    SiteFormats? Formats = null);
 
 public sealed record SiteCdn(string PurgeKind);
+
+/// <summary>
+/// How the site chooses a post's format for a reader (formatter F3). <see cref="Consent"/>: <c>off</c>,
+/// <c>contextual</c> (device, language and the post only; nothing stored or sent), <c>personalized</c> (a profile kept
+/// in the reader's browser after consent) or <c>measure</c> (also anonymous counts sent here, after consent).
+/// <see cref="Exploration"/>: the percent of consented readers shown another allowed format. <see cref="Allowed"/>: the
+/// format keys (<c>full</c>, <c>full-{name}</c>) the site may show.
+/// </summary>
+public sealed record SiteFormats(string Consent, int Exploration, IReadOnlyList<string>? Allowed)
+{
+    public const string Off = "off";
+    public const string Contextual = "contextual";
+    public const string Personalized = "personalized";
+    public const string Measure = "measure";
+
+    public static IReadOnlyList<string> Modes { get; } = [Off, Contextual, Personalized, Measure];
+}
 
 /// <summary>Data of <c>readers.breaking.v1</c> (phase R3).</summary>
 public sealed record BreakingNews(string Id, string PublicId, string Culture, string Title, string Url, DateTimeOffset SentAt, string SentBy);

@@ -47,6 +47,13 @@ public static class TenantResolution
             {
                 context.Items[TenantKey] = new TenantContext(site.TenantId, site, false);
             }
+            // A beacon is sent by a page of the site to this service's own host name: the page's origin names the site.
+            else if (context.Request.Path.StartsWithSegments(Formats.FormatEndpoints.BeaconPath)
+                     && Uri.TryCreate(context.Request.Headers.Origin.ToString(), UriKind.Absolute, out var origin)
+                     && await directory.ByHostAsync(origin.IdnHost, context.RequestAborted) is { } originSite)
+            {
+                context.Items[TenantKey] = new TenantContext(originSite.TenantId, originSite, false);
+            }
         }
         await next(context);
     });
