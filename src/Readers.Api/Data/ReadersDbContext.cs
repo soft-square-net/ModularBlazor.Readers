@@ -20,6 +20,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
     public DbSet<PendingPurgeRow> PendingPurges => Set<PendingPurgeRow>();
     public DbSet<FormatStatRow> FormatStats => Set<FormatStatRow>();
     public DbSet<ConceptRow> Concepts => Set<ConceptRow>();
+    public DbSet<SearchQueueRow> SearchQueue => Set<SearchQueueRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -92,6 +93,13 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
             e.HasKey(x => new { x.TenantId, x.ConceptId });
             e.Property(x => x.Labels).HasColumnType("jsonb");
             e.Property(x => x.Related).HasColumnType("jsonb");
+        });
+
+        model.Entity<SearchQueueRow>(e =>
+        {
+            e.ToTable("search_queue");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.DueAt);
         });
 
         // snake_case columns.

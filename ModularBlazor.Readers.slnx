@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Readers.Api/Readers.Api.csproj" />
     <Project Path="src/Readers.Contracts/Readers.Contracts.csproj" />
+    <Project Path="src/Readers.Search/Readers.Search.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Readers.Api.Tests/Readers.Api.Tests.csproj" />

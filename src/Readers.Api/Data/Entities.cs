@@ -148,3 +148,13 @@ public sealed class ConceptRow
     public bool Retired { get; set; }
     public DateTimeOffset OccurredAt { get; set; }
 }
+
+/// <summary>A post whose search documents must be written again (all its cultures), committed with the change.</summary>
+public sealed class SearchQueueRow
+{
+    public long Id { get; set; }
+    public required string TenantId { get; set; }
+    public required string PublicId { get; set; }
+    public DateTimeOffset DueAt { get; set; }
+    public int Attempts { get; set; }
+}

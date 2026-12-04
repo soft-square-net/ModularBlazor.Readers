@@ -1,4 +1,4 @@
-# The Readers playground: the cloud side (Postgres, Redis, RabbitMQ) and an "on-prem" RabbitMQ whose shovel pushes
+# The Readers playground: the cloud side (Postgres, Redis, RabbitMQ, OpenSearch) and an "on-prem" RabbitMQ whose shovel pushes
 # readers.# to the cloud. Passwords come from playground/.env, which up.ps1 generates and git ignores.
 name: readers-r1
 
@@ -23,6 +23,24 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
       retries: 20
+
+  # Search. The security plugin is off: like Redis, it listens on loopback only. Production needs TLS and a user.
+  opensearch:
+    image: opensearchproject/opensearch:3.9.0
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    ports: ["127.0.0.1:55616:9200"]
+    volumes: ["osdata:/usr/share/opensearch/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' || exit 1"]
+      interval: 5s
+      retries: 40
 
   rabbitmq-cloud:
     image: rabbitmq:4-management
@@ -64,3 +82,4 @@ services:
 
 volumes:
   pgdata:
+  osdata:

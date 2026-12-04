@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The public search index: analysis, mapping, documents, queries and a small OpenSearch client. No web or database
+    dependency, so it can move into Module.Search (Search.Indexing) when that repository starts.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Readers.Contracts\Readers.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="soft.square.net.Readers.Api.Tests" />
+  </ItemGroup>
+</Project>

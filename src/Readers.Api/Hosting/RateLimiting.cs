@@ -54,7 +54,7 @@ internal static class RateLimiting
     /// <summary>Null where nothing is limited: switched off, or not the API (health).</summary>
     private static RateLimitOptions? Limits(HttpContext context)
     {
-        if (!context.Request.Path.StartsWithSegments(TenantResolution.ApiPrefix)) return null;
+        if (!TenantResolution.IsTenantPath(context.Request.Path)) return null;
         var limits = context.RequestServices.GetRequiredService<IOptions<ReadersOptions>>().Value.RateLimit;
         return limits.Enabled ? limits : null;
     }

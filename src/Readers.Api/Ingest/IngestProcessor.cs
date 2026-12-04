@@ -6,6 +6,7 @@ using soft.square.net.Readers.Api.Caching;
 using soft.square.net.Readers.Api.Data;
 using soft.square.net.Readers.Api.Hosting;
 using soft.square.net.Readers.Api.Reading;
+using soft.square.net.Readers.Api.Search;
 using soft.square.net.Readers.Api.Tenancy;
 using soft.square.net.Readers.Contracts;
 
@@ -28,7 +29,7 @@ public enum IngestResult
 /// </summary>
 public sealed class IngestProcessor(
     IServiceScopeFactory scopes, PurgeDispatcher purges, SiteDirectory sites, TimeProvider time,
-    IOptions<ReadersOptions> options, ILogger<IngestProcessor> log)
+    IOptions<ReadersOptions> options, SearchSwitch search, ILogger<IngestProcessor> log)
 {
     /// <summary>Above this many posts a rename purges the whole tenant.</summary>
     private const int MaxPostKeys = 200;
@@ -66,14 +67,16 @@ public sealed class IngestProcessor(
 
         var tenant = envelope.TenantId;
         var keys = new HashSet<string>(StringComparer.Ordinal);
+        // Posts whose search documents must be written again.
+        var posts = new HashSet<string>(StringComparer.Ordinal);
         var result = envelope.Type switch
         {
             ReaderEventTypes.DocumentUpserted =>
-                await UpsertAsync(db, envelope, EventRules.Checked(EventRules.Read<DocumentUpserted>(envelope)), keys, ct),
+                await UpsertAsync(db, envelope, EventRules.Checked(EventRules.Read<DocumentUpserted>(envelope)), keys, posts, ct),
             ReaderEventTypes.DocumentRemoved =>
-                await RemoveAsync(db, tenant, EventRules.Checked(EventRules.Read<DocumentRemoved>(envelope)), keys, ct),
+                await RemoveAsync(db, tenant, EventRules.Checked(EventRules.Read<DocumentRemoved>(envelope)), keys, posts, ct),
             ReaderEventTypes.TaxonomyChanged =>
-                await RenameAsync(db, envelope, EventRules.Checked(EventRules.Read<TaxonomyChanged>(envelope)), keys, ct),
+                await RenameAsync(db, envelope, EventRules.Checked(EventRules.Read<TaxonomyChanged>(envelope)), keys, posts, ct),
             ReaderEventTypes.SiteSettingsChanged =>
                 await SiteAsync(db, envelope, EventRules.Checked(EventRules.Read<SiteSettingsChanged>(envelope)), keys, ct),
             ReaderEventTypes.ConceptsChanged =>
@@ -87,6 +90,12 @@ public sealed class IngestProcessor(
             var list = keys.Order(StringComparer.Ordinal).ToArray();
             db.PendingPurges.Add(new PendingPurgeRow { TenantId = tenant, Keys = list, DueAt = now });
             db.PendingPurges.Add(new PendingPurgeRow { TenantId = tenant, Keys = list, DueAt = now + options.Value.Cache.SecondPurgeDelay });
+        }
+        // The search index follows the read model through this queue, committed with the change.
+        if (search.Enabled && result == IngestResult.Applied)
+        {
+            var now = time.GetUtcNow();
+            foreach (var post in posts) db.SearchQueue.Add(new SearchQueueRow { TenantId = tenant, PublicId = post, DueAt = now });
         }
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -111,7 +120,8 @@ public sealed class IngestProcessor(
     // ---- documents ----
 
     private async Task<IngestResult> UpsertAsync(
-        ReadersDbContext db, IntegrationEnvelope envelope, DocumentUpserted upsert, HashSet<string> keys, CancellationToken ct)
+        ReadersDbContext db, IntegrationEnvelope envelope, DocumentUpserted upsert, HashSet<string> keys, HashSet<string> posts,
+        CancellationToken ct)
     {
         var tenant = envelope.TenantId;
         var id = upsert.PublicId;
@@ -163,6 +173,7 @@ public sealed class IngestProcessor(
         keys.Add(SurrogateKeys.Home);
         keys.Add(SurrogateKeys.Sitemap);
         keys.Add(SurrogateKeys.Sections);
+        posts.Add(id);
         return IngestResult.Applied;
     }
 
@@ -193,7 +204,7 @@ public sealed class IngestProcessor(
     }
 
     private async Task<IngestResult> RemoveAsync(
-        ReadersDbContext db, string tenant, DocumentRemoved removed, HashSet<string> keys, CancellationToken ct)
+        ReadersDbContext db, string tenant, DocumentRemoved removed, HashSet<string> keys, HashSet<string> posts, CancellationToken ct)
     {
         var id = removed.PublicId;
         var culture = removed.Culture is null ? null : Cultures.Key(removed.Culture);
@@ -231,6 +242,7 @@ public sealed class IngestProcessor(
         keys.Add(SurrogateKeys.Home);
         keys.Add(SurrogateKeys.Sitemap);
         keys.Add(SurrogateKeys.Sections);
+        posts.Add(id);
         return IngestResult.Applied;
     }
 
@@ -267,7 +279,8 @@ public sealed class IngestProcessor(
     // ---- taxonomy ----
 
     private static async Task<IngestResult> RenameAsync(
-        ReadersDbContext db, IntegrationEnvelope envelope, TaxonomyChanged change, HashSet<string> keys, CancellationToken ct)
+        ReadersDbContext db, IntegrationEnvelope envelope, TaxonomyChanged change, HashSet<string> keys, HashSet<string> posts,
+        CancellationToken ct)
     {
         var tenant = envelope.TenantId;
         await LockTenantAsync(db, tenant, ct);
@@ -301,6 +314,8 @@ public sealed class IngestProcessor(
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.Data, data).SetProperty(d => d.Revision, d => d.Revision + 1), ct);
             changed.Add(item.PublicId);
         }
+        // Search documents carry the section's name.
+        if (change.Kind == TaxonomyChanged.Section) posts.UnionWith(changed);
 
         if (change.Kind == TaxonomyChanged.Section && changed.Count > 0)
         {

@@ -30,7 +30,7 @@ public static class TenantResolution
     /// </summary>
     public static IApplicationBuilder UseTenantResolution(this IApplicationBuilder app) => app.Use(async (context, next) =>
     {
-        if (context.Request.Path.StartsWithSegments(ApiPrefix))
+        if (IsTenantPath(context.Request.Path))
         {
             var directory = context.RequestServices.GetRequiredService<SiteDirectory>();
             var secret = context.RequestServices.GetRequiredService<IOptions<ReadersOptions>>().Value.ServerSecret;
@@ -58,6 +58,10 @@ public static class TenantResolution
         await next(context);
     });
 
+    /// <summary>The API, and the app-link files a site's host answers at its root.</summary>
+    public static bool IsTenantPath(PathString path) =>
+        path.StartsWithSegments(ApiPrefix) || path == Reading.AppLinks.AssetLinksPath || path == Reading.AppLinks.AppleAssociationPath;
+
     /// <summary>The site an app names in <c>X-Readers-Site</c>, else the request's own host.</summary>
     private static string SiteHost(HttpContext context)
     {
@@ -67,7 +71,7 @@ public static class TenantResolution
 
     public static IApplicationBuilder RequireTenant(this IApplicationBuilder app) => app.Use(async (context, next) =>
     {
-        if (context.Request.Path.StartsWithSegments(ApiPrefix) && context.TenantOrNull() is null)
+        if (IsTenantPath(context.Request.Path) && context.TenantOrNull() is null)
         {
             var status = context.Items[RefusalKey] as int? ?? StatusCodes.Status404NotFound;
             context.Response.Headers.CacheControl = "no-store";

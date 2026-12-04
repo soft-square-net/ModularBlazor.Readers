@@ -43,7 +43,12 @@ Then open `http://demo.localhost:5610/v1/home?culture=ar` (or `en`). The second 
 The other steps are `publish.ps1 update` (the old address answers 301), `rename` (the section's name) and `unpublish`
 (410). `run-api.ps1 -Direct` skips the bridge and consumes the on-prem broker's own exchange.
 
-Ports (loopback only): API 5610, Postgres 55610, Redis 55611, cloud RabbitMQ 55612/55613, on-prem RabbitMQ 55614/55615.
+Search runs against the playground's OpenSearch: `POST http://demo.localhost:5610/v1/search` with
+`{"q": "البطولة", "culture": "ar"}`. The first search of a site makes its index and queues its posts. `run-api.ps1 -NoSearch`
+runs without it (search answers 503).
+
+Ports (loopback only): API 5610, Postgres 55610, Redis 55611, cloud RabbitMQ 55612/55613, on-prem RabbitMQ 55614/55615,
+OpenSearch 55616 (security plugin off, so loopback only).
 `up.ps1` writes random passwords to `playground/.env`, which git ignores. To remove everything:
 `docker compose --project-directory playground down -v`.
 
@@ -67,7 +72,10 @@ it is read exactly like the host, so it needs no secret and grants nothing more.
 | `GET /v1/site?culture=` | `{name, names, culture, defaultCulture, cultures, branding {logoUrl, primaryColor, accentColor}, navigation [{kind, id, name}]}`; `404` before site settings arrive |
 | `GET /v1/sections?culture=` | `{items: [{id, name, posts, latestAt, inNavigation}]}`: sections with live posts, the navigation's first |
 | `GET /v1/sitemap.xml`, `/v1/news-sitemap.xml` | Addresses on the site's first host; news covers 48 hours |
-| `GET /health/live`, `/health/ready` | Ready needs Postgres and Redis; without the broker it is `Degraded` (reads still work) |
+| `POST /v1/search` | Federated search (see "Search"); `503` when search is not configured or OpenSearch is away |
+| `GET /v1/search/suggest?q=&culture=` | `{topics: [{id, label}], posts: [{publicId, title}]}` as the reader types; at most 5 of each |
+| `GET /.well-known/assetlinks.json`, `/.well-known/apple-app-site-association` | At the site host's root: the files that open the site's links in its apps (see "App links"); `404` when the tenant has none |
+| `GET /health/live`, `/health/ready` | Ready needs Postgres and Redis; without the broker or OpenSearch it is `Degraded` (reads still work) |
 
 ### Reader formats (measurement)
 
@@ -108,6 +116,62 @@ native apps. The cloud keeps it as it comes (an object, at most 2 MB). Shape, ve
 ] }
 ```
 An app shows what it knows and skips other types; with no blocks it falls back to `/html`.
+
+### Search
+
+One query over the site's published posts in one culture. **Current** posts and the **Archive** (archived posts) are
+scopes of the same search: by default both, the archive ranked lower. Readers never call OpenSearch; results are the
+read model's current cards, so a removed post never shows even while the index catches up.
+
+```jsonc
+// POST /v1/search
+{ "q": "كرة القدم", "culture": "ar", "scope": "all|current|archive", "section": "u-12", "kind": "News",
+  "year": 2026, "topic": 40, "take": 20, "cursor": null }
+// 200 (Cache-Control: no-store)
+{ "query": "...", "culture": "ar", "total": 37, "fuzzy": false,
+  "items": [ { "post": { /* card */ }, "title": [ { "text": "...", "hit": true } ], "snippet": [ /* runs, or null */ ] } ],
+  "next": "cursor or null",
+  "topics": [ { "id": 40, "label": "كرة القدم" } ],             // concepts the query names
+  "facets": { "sections": [ { "id", "name", "count" } ], "kinds": [], "topics": [], "years": [],
+              "current": 30, "archive": 7 } }                     // first page only; each ignores its own filter
+```
+
+- **Arabic:** text is folded like Keywords' `TextKey` (hamza and alef forms, ى→ي, diacritics, tatweel, Arabic-Indic
+  digits; ة and ه stay apart) and indexed twice: exact words and light stems (`arabic_stem`), so `لاعب` finds
+  `اللاعبون`. English uses a light English stemmer. The query is folded the same way.
+- **Concepts:** a query that names a Keywords concept by any label (preferred, alternate, hidden; in the culture) boosts
+  posts tagged with it, adds its other labels as phrases and gives its related concepts a small boost. Labels come from
+  `readers.concepts-changed.v1` and reach search within `Readers:Search:ConceptCacheDuration`, with nothing to reindex.
+- **Ranking (v1):** BM25 on title ×3, keyword labels ×2, summary ×2, body; exact phrases ×2; × 1 to 1.5 for recency
+  (180-day decay); archived × 0.5. Queries of up to 3 words need every word, longer ones 75%.
+- **Typos:** when the exact words find fewer than 3 posts, the search runs again allowing edits in words of 4+ letters
+  and keeps whichever found more (`fuzzy: true`).
+- **Paging:** `cursor` (`search_after`), `take` 1–50; `q` 1–200 characters. The per-address rate limit applies.
+- **Index:** one per tenant (`{prefix}-{tenant}-{hash}-v{n}` behind an alias), published posts only, one document per
+  post and culture with the body as plain text (scripts and markup dropped). Ingest writes a `search_queue` row with each
+  change; a worker writes every live culture of the post again (with its version) and deletes the rest. A tenant's
+  index is made, and all its posts queued, the first time search sees it. The code is in `src/Readers.Search`, with no
+  web or database dependency, ready to move into Module.Search.
+
+### App links
+
+A site's links open in its Android and iOS apps when its hosts answer two files, which Readers.Api serves from
+`Readers:Apps:{tenant}`:
+
+```jsonc
+"Readers": { "Apps": { "{tenant}": {
+  "AndroidPackage": "net.example.news",
+  "AndroidSha256": [ "AB:CD:…" ],          // the app signing key's SHA-256 (Play Console → App signing), 32 bytes
+  "IosAppIds": [ "ABCDE12345.net.example.news" ] // {TeamId}.{BundleId}
+} } }
+```
+
+- `/.well-known/assetlinks.json` (Android, `handle_all_urls`) and `/.well-known/apple-app-site-association` (iOS; every
+  path except `/v1/*`, `/.well-known/*`, the sitemaps and `robots.txt`). Both are `application/json`, cached like the
+  rest, `404` for a tenant without that app. A bad entry stops the service at start.
+- Whatever answers the site's hosts (CDN, Site) must send these two paths to Readers.Api **without a redirect**, with the
+  site's host (or `X-Tenant` + `X-Readers-Key`).
+- The app declares the host: Android in its manifest (`autoVerify`), iOS in its `applinks:` associated domain.
 
 ### Caching
 
@@ -157,6 +221,11 @@ An app shows what it knows and skips other types; with no blocks it falls back t
 | `Readers:Cors:AllowHttpOrigins` | Browsers may read only from the tenant's hosts over https; this adds http, for local use | `false` |
 | `Readers:Proxy:UseForwardedHeaders`, `:KnownNetworks` | **Set behind a proxy or CDN**, or all readers share one address's limit | off |
 | `Readers:Database:Migrate` | Apply migrations at startup | `true` |
+| `ConnectionStrings:opensearch` | `http(s)://user:password@host:9200`; empty turns search off | |
+| `Readers:Search:IndexPrefix` | Index names start with it | `readers` |
+| `Readers:Search:ConceptCacheDuration` | How long concept labels are kept in memory for query expansion | `00:01:00` |
+| `Readers:Apps:{tenant}` | The tenant's apps for the app-link files (see "App links") | none |
+| `Readers:Search:Refresh` | Wait until each write is searchable (tests only) | `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Exports traces, metrics and logs | off |
 
 ## The bridge in production
