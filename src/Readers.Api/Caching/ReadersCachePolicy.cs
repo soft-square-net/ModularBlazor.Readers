@@ -28,7 +28,7 @@ public sealed class ReadersCachePolicy(IOptions<ReadersOptions> options) : IOutp
 
         context.ResponseExpirationTimeSpan = options.Value.Cache.OutputCacheDuration;
         context.CacheVaryByRules.VaryByHost = false;
-        context.CacheVaryByRules.QueryKeys = new StringValues(["culture", "cursor", "take", "path"]);
+        context.CacheVaryByRules.QueryKeys = new StringValues(["culture", "cursor", "take", "path", "q"]);
         context.CacheVaryByRules.VaryByValues["tenant"] = tenant!.TenantId;
         context.CacheVaryByRules.VaryByValues["caller"] = tenant.IsServer ? "server" : "host";
         if (!request.Query.ContainsKey("culture"))

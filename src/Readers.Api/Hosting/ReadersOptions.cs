@@ -25,6 +25,7 @@ public sealed class ReadersOptions
     public CorsSettings Cors { get; set; } = new();
     public DatabaseOptions Database { get; set; } = new();
     public ProxyOptions Proxy { get; set; } = new();
+    public SearchOptions Search { get; set; } = new();
 }
 
 public sealed class IngestOptions
@@ -83,4 +84,16 @@ public sealed class ProxyOptions
     public bool UseForwardedHeaders { get; set; }
     /// <summary>CIDR ranges of the proxies in front of the service, e.g. <c>10.0.0.0/8</c>. Loopback is always trusted.</summary>
     public string[] KnownNetworks { get; set; } = [];
+}
+
+/// <summary>Search runs when <c>ConnectionStrings:opensearch</c> is set (e.g. <c>http://user:password@host:9200</c>).</summary>
+public sealed class SearchOptions
+{
+    /// <summary>Indexes are named <c>{prefix}-{tenant}-{hash}-v{n}</c>.</summary>
+    public string IndexPrefix { get; set; } = "readers";
+    /// <summary>Wait until writes are searchable (tests); off in production, where the index refreshes every second.</summary>
+    public bool Refresh { get; set; }
+    public int BatchSize { get; set; } = 100;
+    /// <summary>How long a tenant's concept labels are kept in memory for query expansion.</summary>
+    public TimeSpan ConceptCacheDuration { get; set; } = TimeSpan.FromSeconds(60);
 }

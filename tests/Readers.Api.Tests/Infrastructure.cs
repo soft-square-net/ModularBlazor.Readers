@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -10,6 +11,8 @@ using soft.square.net.Readers.Api.Caching;
 using soft.square.net.Readers.Api.Data;
 using soft.square.net.Readers.Api.Ingest;
 using soft.square.net.Readers.Contracts;
+using soft.square.net.Readers.Api.Search;
+using Testcontainers.OpenSearch;
 using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
 using Testcontainers.Redis;
@@ -18,23 +21,26 @@ using Testcontainers.Redis;
 
 namespace soft.square.net.Readers.Api.Tests;
 
-/// <summary>One Postgres, Redis and RabbitMQ for the whole run; tests keep apart by tenant.</summary>
+/// <summary>One Postgres, Redis, RabbitMQ and OpenSearch for the whole run; tests keep apart by tenant.</summary>
 public sealed class Containers : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17-alpine").Build();
     private readonly RedisContainer _redis = new RedisBuilder("redis:8.2").Build();
     private readonly RabbitMqContainer _rabbit = new RabbitMqBuilder("rabbitmq:4-alpine").Build();
+    private readonly OpenSearchContainer _opensearch = new OpenSearchBuilder("opensearchproject/opensearch:3.9.0")
+        .WithSecurityEnabled(false).Build();
 
     public string Postgres => _postgres.GetConnectionString();
     public string Redis => _redis.GetConnectionString();
     public string Rabbit => _rabbit.GetConnectionString();
+    public string OpenSearch => _opensearch.GetConnectionString();
 
     /// <summary>The service shared by the tests that call ingest directly: no broker, no rate limit.</summary>
     public ReadersApp App { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync(), _rabbit.StartAsync());
+        await Task.WhenAll(_postgres.StartAsync(), _redis.StartAsync(), _rabbit.StartAsync(), _opensearch.StartAsync());
         App = new ReadersApp(this, new() { ["Readers:RateLimit:Enabled"] = "false" });
         _ = App.Services;
     }
@@ -45,6 +51,7 @@ public sealed class Containers : IAsyncLifetime
         await _postgres.DisposeAsync();
         await _redis.DisposeAsync();
         await _rabbit.DisposeAsync();
+        await _opensearch.DisposeAsync();
     }
 }
 
@@ -77,6 +84,8 @@ public sealed class ReadersApp(Containers containers, Dictionary<string, string>
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:readers", containers.Postgres);
         builder.UseSetting("ConnectionStrings:redis", containers.Redis);
+        builder.UseSetting("ConnectionStrings:opensearch", containers.OpenSearch);
+        builder.UseSetting("Readers:Search:Refresh", "true");
         builder.UseSetting("Readers:ServerSecret", Secret);
         builder.UseSetting("Readers:Cache:SecondPurgeDelay", "00:00:00.300");
         foreach (var (key, value) in settings) builder.UseSetting(key, value);
@@ -117,22 +126,32 @@ public sealed class TestSite(ReadersApp app, string tenant, string host)
     }
 
     /// <summary>
-    /// Until no purge is pending. A response may reach its client just before the output cache stores it, so only the
-    /// second pass is sure to have evicted what an earlier request read.
+    /// Until no purge or search write is pending. A response may reach its client just before the output cache stores
+    /// it, so only the second pass is sure to have evicted what an earlier request read.
     /// </summary>
     public async Task SettleAsync()
     {
         var ct = TestContext.Current.CancellationToken;
         var dispatcher = app.Services.GetRequiredService<PurgeDispatcher>();
-        for (var i = 0; i < 200; i++)
+        var indexer = app.Services.GetService<SearchIndexer>();
+        for (var i = 0; i < 300; i++)
         {
             await dispatcher.FlushDueAsync(ct);
+            if (indexer is not null) await indexer.FlushDueAsync(ct);
             await using var scope = app.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ReadersDbContext>();
-            if (!await db.PendingPurges.AnyAsync(p => p.TenantId == tenant, ct)) return;
+            if (!await db.PendingPurges.AnyAsync(p => p.TenantId == tenant, ct)
+                && !await db.SearchQueue.AnyAsync(q => q.TenantId == tenant, ct)) return;
             await Task.Delay(100, ct);
         }
-        Assert.Fail("The purges did not finish.");
+        Assert.Fail("The purges or search writes did not finish.");
+    }
+
+    public Task<HttpResponseMessage> PostJsonAsync(string url, object body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
+        request.Headers.Host = host;
+        return _client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 
     public IntegrationEnvelope Envelope(string type, object data, DateTimeOffset? at = null, Guid? id = null) =>
