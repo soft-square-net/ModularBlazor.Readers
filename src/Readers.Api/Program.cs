@@ -134,6 +134,8 @@ SitemapEndpoints.Map(api);
 AppEndpoints.Map(api);
 SearchEndpoints.Map(api);
 AppLinks.Map(app);
+// Not output-cached: a beacon writes, the aggregates are for one server caller.
+soft.square.net.Readers.Api.Formats.FormatEndpoints.Map(app);
 app.MapReadersHealth();
 
 app.Run();

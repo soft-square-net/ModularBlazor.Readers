@@ -77,6 +77,20 @@ it is read exactly like the host, so it needs no secret and grants nothing more.
 | `GET /.well-known/assetlinks.json`, `/.well-known/apple-app-site-association` | At the site host's root: the files that open the site's links in its apps (see "App links"); `404` when the tenant has none |
 | `GET /health/live`, `/health/ready` | Ready needs Postgres and Redis; without the broker or OpenSearch it is `Degraded` (reads still work) |
 
+### Reader formats (measurement)
+
+Personalized Formatter F3. A post's page on the site may show another **format** (a DynamicFields page display,
+`full` or `full-{name}`); in the `measure` consent mode of the site settings, a browser whose reader agreed sends one
+beacon a view. Nothing identifies the reader: no id, no cookie, and the client address is used only for the rate limit.
+
+| Request | Answer |
+|---|---|
+| `POST /v1/formats/beacon` | Anonymous; `text/plain` or JSON, at most 1 KB: `{publicId, format, device, depthBucket, completed}` (`device` mobile/tablet/desktop; `depthBucket` 0 under 25%, 1 under 50%, 2 under 75%, 3 under 100%, 4 the end). `204`, also when it is dropped (another mode, a format not allowed, an unknown post); `400` malformed; `429` above `Readers:Formats:BeaconsPerMinute` per address. Tenant from the host, else the `Origin` |
+| `GET /v1/formats/aggregates?since=yyyy-MM-dd` | Server only (`X-Tenant` + `X-Readers-Key`). `{minImpressions, items: [{day, kind, category, device, format, impressions, completions, depth[5]}]}` per day × post kind × primary category × device × format, only rows with at least `Readers:Formats:MinImpressions` impressions. `since` defaults to 30 days back, at most 400 |
+
+Rows are kept `Readers:Formats:RetentionDays` days. The formats settings come in `readers.site-settings-changed.v1` as
+`formats: {consent, exploration, allowed}` (a site whose settings carry none records nothing).
+
 Without `culture`, the browser's `Accept-Language` chooses, then the site's default culture. `ar-EG` falls back to `ar`.
 
 A card is `publicId, title, summary, permalink, leadMedia, publishedAt, section, kind, readingMinutes, archived`. Media
@@ -201,6 +215,9 @@ A site's links open in its Android and iOS apps when its hosts answer two files,
 | `Readers:Cache:OutputCacheDuration` | Also the longest a missed eviction can show | `00:01:00` |
 | `Readers:RateLimit:IpBurst`, `:IpPerSecond` | Per client address, per replica | `100`, `20` |
 | `Readers:RateLimit:TenantBurst`, `:TenantPerSecond` | Per tenant, per replica | `2000`, `1000` |
+| `Readers:Formats:MinImpressions` | Aggregates below this many impressions are not answered | `30` |
+| `Readers:Formats:RetentionDays` | How long format counts are kept | `400` |
+| `Readers:Formats:BeaconsPerMinute` | Beacons per client address, per replica | `30` |
 | `Readers:Cors:AllowHttpOrigins` | Browsers may read only from the tenant's hosts over https; this adds http, for local use | `false` |
 | `Readers:Proxy:UseForwardedHeaders`, `:KnownNetworks` | **Set behind a proxy or CDN**, or all readers share one address's limit | off |
 | `Readers:Database:Migrate` | Apply migrations at startup | `true` |

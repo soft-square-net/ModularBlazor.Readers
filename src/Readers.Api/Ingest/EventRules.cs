@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using soft.square.net.Readers.Api.Formats;
 using soft.square.net.Readers.Api.Reading;
 using soft.square.net.Readers.Contracts;
 
@@ -125,8 +126,19 @@ internal static partial class EventRules
             DefaultCulture = Cultures.Key(s.DefaultCulture),
             Name = s.Name ?? new Dictionary<string, string>(),
             Branding = branding,
-            Navigation = navigation
+            Navigation = navigation,
+            Formats = s.Formats is null ? null : Checked(s.Formats)
         };
+    }
+
+    /// <summary>A known mode; the exploration share within 0 to 50 percent; only well-formed format keys.</summary>
+    public static SiteFormats Checked(SiteFormats f)
+    {
+        var consent = (f.Consent ?? "").Trim().ToLowerInvariant();
+        Require(SiteFormats.Modes.Contains(consent), "formats.consent is not off, contextual, personalized or measure.");
+        var allowed = Clean(f.Allowed).Select(k => k.Trim()).Where(FormatKeys.IsKey).Distinct(StringComparer.Ordinal)
+            .Take(FormatKeys.MaxAllowed).ToList();
+        return new SiteFormats(consent, Math.Clamp(f.Exploration, 0, FormatKeys.MaxExploration), allowed);
     }
 
     /// <summary>The concepts with usable labels; empty label lists dropped, each label trimmed and capped.</summary>

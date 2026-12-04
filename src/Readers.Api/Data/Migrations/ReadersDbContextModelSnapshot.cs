@@ -191,6 +191,67 @@ namespace soft.square.net.Readers.Api.Data.Migrations
                     b.ToTable("document_tags", (string)null);
                 });
 
+            modelBuilder.Entity("soft.square.net.Readers.Api.Data.FormatStatRow", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasColumnType("text")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<string>("Kind")
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Category")
+                        .HasColumnType("text")
+                        .HasColumnName("category");
+
+                    b.Property<string>("Device")
+                        .HasColumnType("text")
+                        .HasColumnName("device");
+
+                    b.Property<string>("Format")
+                        .HasColumnType("text")
+                        .HasColumnName("format");
+
+                    b.Property<long>("Completions")
+                        .HasColumnType("bigint")
+                        .HasColumnName("completions");
+
+                    b.Property<long>("Depth0")
+                        .HasColumnType("bigint")
+                        .HasColumnName("depth0");
+
+                    b.Property<long>("Depth1")
+                        .HasColumnType("bigint")
+                        .HasColumnName("depth1");
+
+                    b.Property<long>("Depth2")
+                        .HasColumnType("bigint")
+                        .HasColumnName("depth2");
+
+                    b.Property<long>("Depth3")
+                        .HasColumnType("bigint")
+                        .HasColumnName("depth3");
+
+                    b.Property<long>("Depth4")
+                        .HasColumnType("bigint")
+                        .HasColumnName("depth4");
+
+                    b.Property<long>("Impressions")
+                        .HasColumnType("bigint")
+                        .HasColumnName("impressions");
+
+                    b.HasKey("TenantId", "Day", "Kind", "Category", "Device", "Format");
+
+                    b.HasIndex("Day");
+
+                    b.ToTable("format_stats", (string)null);
+                });
+
             modelBuilder.Entity("soft.square.net.Readers.Api.Data.InboxRow", b =>
                 {
                     b.Property<Guid>("Id")

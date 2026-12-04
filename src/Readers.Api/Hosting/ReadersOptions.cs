@@ -27,6 +27,8 @@ public sealed class ReadersOptions
     public ProxyOptions Proxy { get; set; } = new();
     public SearchOptions Search { get; set; } = new();
 
+    public FormatOptions Formats { get; set; } = new();
+
     /// <summary>
     /// The native apps of each tenant, keyed by tenant id: the site's hosts then answer
     /// <c>/.well-known/assetlinks.json</c> and <c>/.well-known/apple-app-site-association</c>, so links to the site open in
@@ -57,6 +59,17 @@ public sealed class AppIdentity
             return $"'{appId}' is not an iOS app id ({{TeamId}}.{{BundleId}}).";
         return null;
     }
+}
+
+/// <summary>Formatter F3: the reading counts of formats.</summary>
+public sealed class FormatOptions
+{
+    /// <summary>A row of the aggregates is served only from this many views on: small counts could single out a reader.</summary>
+    public int MinImpressions { get; set; } = 30;
+    /// <summary>Days the counts are kept.</summary>
+    public int RetentionDays { get; set; } = 400;
+    /// <summary>Beacons one client address may send a minute (per replica).</summary>
+    public int BeaconsPerMinute { get; set; } = 30;
 }
 
 public sealed class IngestOptions
