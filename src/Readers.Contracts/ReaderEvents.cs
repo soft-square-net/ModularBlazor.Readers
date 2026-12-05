@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace soft.square.net.Readers.Contracts;
 
@@ -72,12 +73,21 @@ public sealed record ReaderCategory(string Id, string Name, bool Primary);
 
 public sealed record ReaderKeyword(int ConceptId, string Label);
 
+/// <param name="Url">The file's public address; null when it was withdrawn.</param>
 /// <param name="Sizes">Resized copies (Storage renditions), smallest first; null or empty when there are none.</param>
+/// <param name="Withdrawn">
+/// Set when the file was withdrawn: no address and no text; apps drop their cached copies of this id and show a
+/// placeholder of the given size.
+/// </param>
 public sealed record ReaderMedia(
-    string Id, string Url, string? Alt, int? Width, int? Height, string? Role, IReadOnlyList<ReaderImageSize>? Sizes = null)
+    string Id, string? Url, string? Alt, int? Width, int? Height, string? Role, IReadOnlyList<ReaderImageSize>? Sizes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReaderWithdrawn? Withdrawn = null)
 {
     public const string LeadRole = "lead";
 }
+
+/// <summary>Why and when a file was withdrawn: <c>legal</c>, <c>rights</c> or <c>editorial</c>.</summary>
+public sealed record ReaderWithdrawn(string Reason, DateTimeOffset At);
 
 /// <summary>One rendition of an image: its own immutable URL.</summary>
 public sealed record ReaderImageSize(int Width, int Height, string Url);

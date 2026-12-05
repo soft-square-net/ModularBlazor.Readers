@@ -67,10 +67,13 @@ internal static partial class EventRules
             Categories = categories,
             Keywords = keywords,
             Authors = authors,
-            Media = Clean(d.Media).Select(m => m with
-            {
-                Sizes = Clean(m.Sizes).Where(z => z.Width > 0 && z.Height > 0 && IsWebUrl(z.Url)).OrderBy(z => z.Width).ToList()
-            }).ToList(),
+            // A withdrawn file is never given an address, whatever the event carries.
+            Media = Clean(d.Media).Select(m => m.Withdrawn is not null
+                ? m with { Url = null, Alt = null, Sizes = [] }
+                : m with
+                {
+                    Sizes = Clean(m.Sizes).Where(z => z.Width > 0 && z.Height > 0 && IsWebUrl(z.Url)).OrderBy(z => z.Width).ToList()
+                }).ToList(),
             RedirectsFrom = Clean(d.RedirectsFrom),
             ArchivedAt = d.Archived ? (d.ArchivedAt ?? d.UpdatedAt).ToUniversalTime() : null
         };
