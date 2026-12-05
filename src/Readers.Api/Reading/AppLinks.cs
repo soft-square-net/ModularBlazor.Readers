@@ -16,8 +16,13 @@ public static partial class AppLinks
     public const string AssetLinksPath = "/.well-known/assetlinks.json";
     public const string AppleAssociationPath = "/.well-known/apple-app-site-association";
 
-    /// <summary>Paths the apps leave to the browser: the API itself and the crawl files.</summary>
-    private static readonly string[] BrowserOnly = ["/v1/*", "/.well-known/*", "/sitemap.xml", "/news-sitemap.xml", "/robots.txt"];
+    /// <summary>
+    /// Paths the apps leave to the browser: the API itself and the crawl files, as Readers and the site (Module.Site with
+    /// Module.Seo) name them: sitemaps (<c>sitemap.xml</c>, <c>sitemap-*.xml</c>, <c>news-sitemap.xml</c>), feeds of every
+    /// list (<c>{language}/…/feed.xml</c>, <c>atom.xml</c>; <c>*</c> spans folders), <c>robots.txt</c> and <c>llms.txt</c>.
+    /// </summary>
+    private static readonly string[] BrowserOnly =
+        ["/v1/*", "/.well-known/*", "/sitemap*.xml", "/news-sitemap.xml", "/*/feed.xml", "/*/atom.xml", "/robots.txt", "/llms.txt"];
 
     internal static void Map(IEndpointRouteBuilder app)
     {

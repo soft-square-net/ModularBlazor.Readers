@@ -137,8 +137,14 @@ read model's current cards, so a removed post never shows even while the index c
 ```
 
 - **Arabic:** text is folded like Keywords' `TextKey` (hamza and alef forms, ى→ي, diacritics, tatweel, Arabic-Indic
-  digits; ة and ه stay apart) and indexed twice: exact words and light stems (`arabic_stem`), so `لاعب` finds
-  `اللاعبون`. English uses a light English stemmer. The query is folded the same way.
+  digits) and indexed twice: exact words and light stems (`arabic_stem`), so `لاعب` finds `اللاعبون`. The stem field
+  also reads each word without an attached ب، ل، ك، ف or و (when three letters remain), so `ركلات` finds `بركلات`, and
+  `بطولة` still finds both `بطولة` and `بالبطولة`. ة and ه stay apart in the exact field, but the stemmer drops either
+  ending, so `مكتبه` finds `مكتبة` and the exact spelling ranks first. English uses a light English stemmer. The query is
+  folded the same way.
+- **Index versions:** a change of the analysis raises the mapping version. At start, and when a tenant is first
+  searched, a tenant whose alias names an older version gets a new, empty index, the alias moves to it, the old one is
+  dropped and every post is queued again; until they are written, search finds fewer posts.
 - **Concepts:** a query that names a Keywords concept by any label (preferred, alternate, hidden; in the culture) boosts
   posts tagged with it, adds its other labels as phrases and gives its related concepts a small boost. Labels come from
   `readers.concepts-changed.v1` and reach search within `Readers:Search:ConceptCacheDuration`, with nothing to reindex.
@@ -167,10 +173,11 @@ A site's links open in its Android and iOS apps when its hosts answer two files,
 ```
 
 - `/.well-known/assetlinks.json` (Android, `handle_all_urls`) and `/.well-known/apple-app-site-association` (iOS; every
-  path except `/v1/*`, `/.well-known/*`, the sitemaps and `robots.txt`). Both are `application/json`, cached like the
+  path except `/v1/*`, `/.well-known/*`, the sitemaps (`/sitemap*.xml`, `/news-sitemap.xml`), the feeds (`/*/feed.xml`,
+  `/*/atom.xml`), `robots.txt` and `llms.txt`). Both are `application/json`, cached like the
   rest, `404` for a tenant without that app. A bad entry stops the service at start.
 - Whatever answers the site's hosts (CDN, Site) must send these two paths to Readers.Api **without a redirect**, with the
-  site's host (or `X-Tenant` + `X-Readers-Key`).
+  site's host (or `X-Readers-Site: {host}`). Module.Site does this when `Site:ReadersApiUrl` is set.
 - The app declares the host: Android in its manifest (`autoVerify`), iOS in its `applinks:` associated domain.
 
 ### Caching

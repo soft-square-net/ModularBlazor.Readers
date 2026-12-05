@@ -12,7 +12,8 @@ namespace soft.square.net.Readers.Search;
 public static class SearchIndex
 {
     /// <summary>Raised when the mapping or analysis changes: a new index is built and the alias moved.</summary>
-    public const int MappingVersion = 1;
+    /// <remarks>2: the stem field also reads a word without an attached ب، ل، ك، ف or و.</remarks>
+    public const int MappingVersion = 2;
 
     /// <summary>The alias queries and writes use, e.g. <c>readers-news-1a2b3c4d</c>. Safe for any tenant id.</summary>
     public static string Alias(string prefix, string tenantId)
@@ -26,8 +27,8 @@ public static class SearchIndex
 
     public static string DocumentId(string publicId, string culture) => $"{publicId}:{culture}";
 
-    /// <summary>The index body: settings (analysis) and mappings.</summary>
-    public static JsonObject Definition(string alias)
+    /// <summary>The index body: settings (analysis) and mappings; with the alias unless <paramref name="withAlias"/> is false.</summary>
+    public static JsonObject Definition(string alias, bool withAlias = true)
     {
         // Applied before the tokenizer, so every analyzer folds the same way.
         var fold = new JsonArray("أ=>ا", "إ=>ا", "آ=>ا", "ٱ=>ا", "ى=>ي", "ؤ=>و", "ئ=>ي");
@@ -60,7 +61,7 @@ public static class SearchIndex
 
         return new JsonObject
         {
-            ["aliases"] = new JsonObject { [alias] = new JsonObject() },
+            ["aliases"] = withAlias ? new JsonObject { [alias] = new JsonObject() } : new JsonObject(),
             ["settings"] = new JsonObject
             {
                 ["number_of_shards"] = 1,
@@ -78,12 +79,24 @@ public static class SearchIndex
                     ["filter"] = new JsonObject
                     {
                         ["en_stop"] = new JsonObject { ["type"] = "stop", ["stopwords"] = "_english_" },
-                        ["en_stem"] = new JsonObject { ["type"] = "stemmer", ["language"] = "light_english" }
+                        ["en_stem"] = new JsonObject { ["type"] = "stemmer", ["language"] = "light_english" },
+                        // A single-letter proclitic (بركلات، لللاعب، كالبرق، فقال، والفريق) stays on the word, and arabic_stem
+                        // only strips ال forms and و. The word is read both ways at one position, so ركلات finds بركلات and
+                        // بطولة still finds بالبطولة. The rest must keep three letters.
+                        ["ar_proclitic"] = new JsonObject
+                        {
+                            ["type"] = "pattern_replace", ["pattern"] = "^[\u0628\u0644\u0643\u0641\u0648](?=\\p{L}{3,})", ["replacement"] = ""
+                        },
+                        ["ar_stem_both"] = new JsonObject
+                        {
+                            ["type"] = "multiplexer", ["filters"] = new JsonArray("arabic_stem", "ar_proclitic, arabic_stem"),
+                            ["preserve_original"] = false
+                        }
                     },
                     ["analyzer"] = new JsonObject
                     {
                         ["folded"] = Analyzer("lowercase", "asciifolding"),
-                        ["ar_light"] = Analyzer("lowercase", "asciifolding", "arabic_stem"),
+                        ["ar_light"] = Analyzer("lowercase", "asciifolding", "ar_stem_both"),
                         ["en_light"] = Analyzer("lowercase", "asciifolding", "en_stop", "en_stem")
                     }
                 }
