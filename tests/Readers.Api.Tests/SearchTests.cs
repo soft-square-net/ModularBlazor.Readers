@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using soft.square.net.Readers.Contracts;
 using soft.square.net.Readers.Search;
 using static soft.square.net.Readers.Api.Tests.TestSite;
@@ -44,7 +45,7 @@ public sealed class SearchTests(Containers containers)
         result.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("post").GetProperty("publicId").GetString()!).ToArray();
 
     [Fact]
-    public async Task Arabic_matches_across_hamza_diacritics_tatweel_and_light_stems_but_keeps_ta_marbuta_apart()
+    public async Task Arabic_matches_across_hamza_diacritics_tatweel_and_light_stems_and_ranks_the_exact_ta_marbuta_first()
     {
         var site = await CreateAsync(containers.App);
         await site.UpsertAsync(Post("p_1", "ar", "أحمد يقود المنتخب", "قاد اللاعبون الفريق إلى الفوز في المباراة"));
@@ -58,11 +59,66 @@ public sealed class SearchTests(Containers containers)
         // "اللاعبون" → "لاعب"; "المباراة" → "مبارا".
         Assert.Equal(["p_1"], Ids(await SearchAsync(site, new { q = "لاعب", culture = "ar" })));
         Assert.Equal(["p_1"], Ids(await SearchAsync(site, new { q = "مباراة", culture = "ar" })));
-        // The exact form ranks first; ة and ه are not folded together.
-        Assert.Equal("p_3", Ids(await SearchAsync(site, new { q = "المدرسة", culture = "ar" }))[0]);
+        // The exact field keeps ة and ه apart, so the exact spelling ranks first; the stem field drops either ending, so
+        // the other spelling is still found.
+        Assert.Equal(["p_3", "p_4"], Ids(await SearchAsync(site, new { q = "المدرسة", culture = "ar" })));
+        Assert.Equal(["p_4", "p_3"], Ids(await SearchAsync(site, new { q = "مدرسه", culture = "ar" })));
         // A script in the body is never searchable.
         Assert.Empty(Ids(await SearchAsync(site, new { q = "secretWord", culture = "ar" })));
     }
+
+    [Fact]
+    public async Task A_word_with_an_attached_proclitic_is_found_by_the_bare_word_and_the_other_way_round()
+    {
+        var site = await CreateAsync(containers.App);
+        await site.UpsertAsync(Post("p_1", "ar", "الحارس يتألق بركلات الترجيح", "فوز صعب"));
+        await site.UpsertAsync(Post("p_2", "ar", "الفريق يتوج بالبطولة", "احتفال"));
+        await site.UpsertAsync(Post("p_3", "ar", "فقال المدرب كلمته", "مؤتمر"));
+        await site.UpsertAsync(Post("p_4", "ar", "بطولة جديدة", "إعلان"));
+
+        // ب، ف stay on the word in the text; the bare query finds it.
+        Assert.Equal(["p_1"], Ids(await SearchAsync(site, new { q = "ركلات", culture = "ar" })));
+        Assert.Equal(["p_1"], Ids(await SearchAsync(site, new { q = "بركلات", culture = "ar" })));
+        Assert.Equal(["p_3"], Ids(await SearchAsync(site, new { q = "قال المدرب", culture = "ar" })));
+        // A word that starts with ب is not lost: بطولة finds both, and بالبطولة too.
+        Assert.Equal(["p_2", "p_4"], Ids(await SearchAsync(site, new { q = "بطولة", culture = "ar" })).Order().ToArray());
+        Assert.Contains("p_2", Ids(await SearchAsync(site, new { q = "بالبطولة", culture = "ar" })));
+    }
+
+    [Fact]
+    public async Task An_index_of_an_older_mapping_is_replaced_and_filled_again()
+    {
+        var site = await CreateAsync(containers.App);
+        await site.UpsertAsync(Post("p_1", "ar", "الحارس يتألق بركلات الترجيح", "فوز"));
+        Assert.Equal(["p_1"], Ids(await SearchAsync(site, new { q = "بركلات", culture = "ar" })));
+
+        // Point the alias at a version-1 index, as a service before this mapping left it.
+        using var http = new HttpClient { BaseAddress = new Uri(containers.OpenSearch) };
+        var alias = SearchIndex.Alias("readers", site.Tenant);
+        var old = $"{alias}-v1";
+        Assert.True((await http.PutAsync(old, Json(SearchIndex.Definition(alias, withAlias: false)), Ct)).IsSuccessStatusCode);
+        var swap = new JsonObject
+        {
+            ["actions"] = new JsonArray(
+                new JsonObject { ["add"] = new JsonObject { ["index"] = old, ["alias"] = alias } },
+                new JsonObject { ["remove_index"] = new JsonObject { ["index"] = SearchIndex.IndexName(alias) } })
+        };
+        Assert.True((await http.PostAsync("_aliases", Json(swap), Ct)).IsSuccessStatusCode);
+
+        // A fresh service sees the old version, builds the current one and queues the tenant's posts again.
+        await using var app = new ReadersApp(containers, new() { ["Readers:RateLimit:Enabled"] = "false" });
+        var again = new TestSite(app, site.Tenant, site.Host);
+        _ = app.Services; // its search worker moves every tenant's alias at start
+        for (var i = 0; i < 300 && !(await http.GetStringAsync($"_alias/{alias}", Ct)).Contains(SearchIndex.IndexName(alias)); i++)
+            await Task.Delay(100, Ct);
+        await again.SettleAsync();
+        Assert.Equal(["p_1"], Ids(await SearchAsync(again, new { q = "ركلات", culture = "ar" })));
+        var indices = await http.GetStringAsync($"_alias/{alias}", Ct);
+        Assert.Contains(SearchIndex.IndexName(alias), indices);
+        Assert.DoesNotContain($"\"{old}\"", indices);
+    }
+
+    private static StringContent Json(JsonNode node) => new(node.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
 
     [Fact]
     public async Task A_query_naming_a_concept_finds_posts_tagged_with_it_by_any_of_its_labels()

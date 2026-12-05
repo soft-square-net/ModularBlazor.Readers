@@ -269,7 +269,10 @@ public sealed class AppTests(Containers containers)
             .GetProperty("applinks").GetProperty("details")[0];
         Assert.Equal("ABCDE12345.net.example.news", details.GetProperty("appIDs")[0].GetString());
         var components = details.GetProperty("components").EnumerateArray().ToList();
-        Assert.Contains(components, c => c.GetProperty("/").GetString() == "/v1/*" && c.GetProperty("exclude").GetBoolean());
+        var excluded = components.Where(c => c.TryGetProperty("exclude", out var e) && e.GetBoolean())
+            .Select(c => c.GetProperty("/").GetString()).ToList();
+        Assert.Equal(["/v1/*", "/.well-known/*", "/sitemap*.xml", "/news-sitemap.xml", "/*/feed.xml", "/*/atom.xml", "/robots.txt", "/llms.txt"],
+            excluded);
         Assert.Equal("*", components[^1].GetProperty("/").GetString());
 
         // Another site of the same service has no apps; an unknown host is not a site.

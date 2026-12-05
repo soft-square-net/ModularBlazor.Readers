@@ -27,18 +27,43 @@ public sealed class OpenSearchClient
         }
     }
 
-    /// <summary>Creates the index and its alias unless the alias exists. True when it was created (so it is empty).</summary>
+    /// <summary>
+    /// Creates the index and its alias unless the alias already names the current <see cref="SearchIndex.MappingVersion"/>.
+    /// An alias on an older version moves to a new, empty index and the old one is dropped. True when the index is new
+    /// (so every post must be written again).
+    /// </summary>
     public async Task<bool> EnsureIndexAsync(string alias, CancellationToken ct)
     {
-        using var head = await SendAsync(new HttpRequestMessage(HttpMethod.Head, alias), ct);
-        if (head.StatusCode == HttpStatusCode.OK) return false;
-        using var put = await SendAsync(new HttpRequestMessage(HttpMethod.Put, SearchIndex.IndexName(alias))
+        var current = SearchIndex.IndexName(alias);
+        using var get = await SendAsync(new HttpRequestMessage(HttpMethod.Get, $"_alias/{alias}"), ct);
+        if (get.StatusCode == HttpStatusCode.NotFound)
+            return await CreateIndexAsync(current, SearchIndex.Definition(alias), alias, ct);
+        var text = await get.Content.ReadAsStringAsync(ct);
+        if (!get.IsSuccessStatusCode) throw new SearchUnavailableException($"Reading alias {alias}: {(int)get.StatusCode} {Trim(text)}");
+
+        var named = JsonNode.Parse(text)!.AsObject().Select(i => i.Key).ToList();
+        if (named.Contains(current)) return false;
+
+        // An older mapping: build the new index, then move the alias and drop the old ones in one step. Search finds
+        // fewer posts until the queued posts are written again.
+        if (!await CreateIndexAsync(current, SearchIndex.Definition(alias, withAlias: false), alias, ct)) return false;
+        var actions = new JsonArray(new JsonObject { ["add"] = new JsonObject { ["index"] = current, ["alias"] = alias } });
+        foreach (var old in named) actions.Add(new JsonObject { ["remove_index"] = new JsonObject { ["index"] = old } });
+        using var move = await SendAsync(new HttpRequestMessage(HttpMethod.Post, "_aliases")
         {
-            Content = JsonContent(SearchIndex.Definition(alias))
+            Content = JsonContent(new JsonObject { ["actions"] = actions })
         }, ct);
+        if (!move.IsSuccessStatusCode)
+            throw new SearchUnavailableException($"Moving alias {alias}: {(int)move.StatusCode} {Trim(await move.Content.ReadAsStringAsync(ct))}");
+        return true;
+    }
+
+    /// <summary>False when another replica made it first.</summary>
+    private async Task<bool> CreateIndexAsync(string index, JsonObject definition, string alias, CancellationToken ct)
+    {
+        using var put = await SendAsync(new HttpRequestMessage(HttpMethod.Put, index) { Content = JsonContent(definition) }, ct);
         if (put.IsSuccessStatusCode) return true;
         var body = await put.Content.ReadAsStringAsync(ct);
-        // Another replica made it first.
         if (put.StatusCode == HttpStatusCode.BadRequest && body.Contains("resource_already_exists_exception", StringComparison.Ordinal))
             return false;
         throw new SearchUnavailableException($"Creating index {alias}: {(int)put.StatusCode} {Trim(body)}");
