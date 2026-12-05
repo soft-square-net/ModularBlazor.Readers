@@ -94,7 +94,14 @@ Rows are kept `Readers:Formats:RetentionDays` days. The formats settings come in
 Without `culture`, the browser's `Accept-Language` chooses, then the site's default culture. `ar-EG` falls back to `ar`.
 
 A card is `publicId, title, summary, permalink, leadMedia, publishedAt, section, kind, readingMinutes, archived`. Media
-carry `sizes` (Storage renditions, smallest first) when the exporter sent them. An **archived** post is public but
+carry `sizes` (Storage renditions, smallest first) when the exporter sent them.
+
+A **withdrawn file** (a takedown in the newsroom) arrives as media with `url: null` and
+`withdrawn: {reason, at}` (`legal`, `rights` or `editorial`); `id`, `role`, `width` and `height` stay. The service
+never serves an address, alternative text or sizes for it, whatever the event carries, in posts and in cards
+(`leadMedia`). Its blocks carry `url: null` and `withdrawn` too. Apps drop their cached copies of that id and show a
+placeholder. The upsert purges the post's keys like any other; copies already in browsers and apps cannot be recalled
+by the service. An **archived** post is public but
 frozen: it is read and listed as usual and searched in the Archive scope.
 
 ### Blocks
@@ -112,6 +119,8 @@ native apps. The cloud keeps it as it comes (an object, at most 2 MB). Shape, ve
   { "type": "list", "ordered": false, "items": [ [ { "text": "..." } ] ] },      // each item is spans
   { "type": "embed", "provider": "youtube", "url": "https://..." },
   { "type": "video", "url": "https://...", "posterMediaId": "f-3" },
+  // A withdrawn file's image, video or audio block: no address, no caption or credit.
+  { "type": "image", "mediaId": "f-4", "url": null, "width": 1200, "height": 675, "withdrawn": { "reason": "legal", "at": "..." } },
   { "type": "divider" }
 ] }
 ```

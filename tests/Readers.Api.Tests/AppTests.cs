@@ -47,6 +47,39 @@ public sealed class AppTests(Containers containers)
     }
 
     [Fact]
+    public async Task A_withdrawn_file_is_served_marked_and_never_with_an_address()
+    {
+        var site = await CreateAsync(containers.App);
+        var at = new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero);
+        var live = Document("p_gone") with
+        {
+            Media = [new ReaderMedia("f-1", "https://files.example.test/1.jpg", "A goal", 1200, 675, ReaderMedia.LeadRole,
+                [new ReaderImageSize(320, 180, "https://files.example.test/1-320.webp")])]
+        };
+        await site.UpsertAsync(live);
+        Assert.Contains("files.example.test", (await site.JsonAsync("/v1/posts/p_gone")).GetRawText());
+
+        // The correction, with an address and a text the service must not pass on.
+        await site.UpsertAsync(live with
+        {
+            Version = live.Version + 1,
+            Media = [live.Media[0] with { Withdrawn = new ReaderWithdrawn("legal", at) }]
+        });
+
+        var post = await site.JsonAsync("/v1/posts/p_gone");
+        var card = (await site.JsonAsync("/v1/home?culture=en")).GetProperty("items")[0].GetProperty("leadMedia");
+        foreach (var media in new[] { post.GetProperty("media")[0], card })
+        {
+            Assert.Equal("f-1", media.GetProperty("id").GetString());
+            Assert.Equal(1200, media.GetProperty("width").GetInt32());
+            Assert.Equal("legal", media.GetProperty("withdrawn").GetProperty("reason").GetString());
+            Assert.Equal(at, media.GetProperty("withdrawn").GetProperty("at").GetDateTimeOffset());
+            Assert.DoesNotContain("files.example.test", media.GetRawText());
+            Assert.DoesNotContain("A goal", media.GetRawText());
+        }
+    }
+
+    [Fact]
     public async Task An_app_names_the_site_in_a_header_on_a_shared_api_host()
     {
         var site = await CreateAsync(containers.App);
