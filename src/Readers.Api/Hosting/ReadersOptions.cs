@@ -28,6 +28,7 @@ public sealed class ReadersOptions
     public SearchOptions Search { get; set; } = new();
 
     public FormatOptions Formats { get; set; } = new();
+    public LiveOptions Live { get; set; } = new();
 
     /// <summary>
     /// The native apps of each tenant, keyed by tenant id: the site's hosts then answer
@@ -59,6 +60,29 @@ public sealed class AppIdentity
             return $"'{appId}' is not an iOS app id ({{TeamId}}.{{BundleId}}).";
         return null;
     }
+}
+
+/// <summary>
+/// <c>/hubs/readers</c>. The connection and call limits are per replica and are switched off with
+/// <c>Readers:RateLimit:Enabled</c>.
+/// </summary>
+public sealed class LiveOptions
+{
+    /// <summary>How long messages can be read again from <c>/v1/live/missed</c>.</summary>
+    public TimeSpan Retention { get; set; } = TimeSpan.FromHours(24);
+    /// <summary>What one connection may follow.</summary>
+    public int MaxFollows { get; set; } = 50;
+    /// <summary>Open connections of one client address.</summary>
+    public int ConnectionsPerIp { get; set; } = 20;
+    /// <summary>Follow and unfollow calls of one connection; the burst covers sending every follow again.</summary>
+    public int CallBurst { get; set; } = 60;
+    public int CallsPerSecond { get; set; } = 2;
+    /// <summary>Refused calls after which the connection is closed.</summary>
+    public int MaxRefusedCalls { get; set; } = 20;
+    /// <summary>A connection that follows nothing for this long is closed.</summary>
+    public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromSeconds(60);
+    /// <summary>A client that sends nothing, not even a ping, for this long is closed.</summary>
+    public TimeSpan ClientTimeout { get; set; } = TimeSpan.FromSeconds(60);
 }
 
 /// <summary>Formatter F3: the reading counts of formats.</summary>

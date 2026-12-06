@@ -16,6 +16,12 @@ internal static class RateLimiting
     /// <summary>The policy of the formats beacon: a fixed window per client address, on top of the global buckets.</summary>
     public const string Beacon = "beacon";
 
+    /// <summary>
+    /// The policy of the hub: open WebSockets per client address (a lease lasts as long as the connection). How fast
+    /// they may be opened is the global buckets' work.
+    /// </summary>
+    public const string Live = "live";
+
     public static IServiceCollection AddReadersRateLimiting(this IServiceCollection services) => services.AddRateLimiter(limiter =>
     {
         limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -37,6 +43,14 @@ internal static class RateLimiting
                 Limits(context) is not { } limits || context.TenantOrNull() is not { } tenant
                     ? RateLimitPartition.GetNoLimiter("")
                     : Bucket("tenant:" + tenant.TenantId, limits.TenantBurst, limits.TenantPerSecond)));
+        limiter.AddPolicy(Live, context =>
+        {
+            var options = context.RequestServices.GetRequiredService<IOptions<ReadersOptions>>().Value;
+            return !options.RateLimit.Enabled || !context.WebSockets.IsWebSocketRequest
+                ? RateLimitPartition.GetNoLimiter("")
+                : RateLimitPartition.GetConcurrencyLimiter("live:" + Client(context.Connection.RemoteIpAddress),
+                    _ => new ConcurrencyLimiterOptions { PermitLimit = Math.Max(1, options.Live.ConnectionsPerIp), QueueLimit = 0 });
+        });
         limiter.AddPolicy(Beacon, context =>
         {
             var options = context.RequestServices.GetRequiredService<IOptions<ReadersOptions>>().Value;

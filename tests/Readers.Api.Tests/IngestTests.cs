@@ -211,14 +211,6 @@ public sealed class IngestTests(Containers containers)
     }
 
     [Fact]
-    public async Task Breaking_news_is_accepted_and_not_used_yet()
-    {
-        var site = await CreateAsync(containers.App);
-        Assert.Equal(IngestResult.Ignored, await site.SendAsync(ReaderEventTypes.Breaking,
-            new BreakingNews("b-1", "p_1", "ar", "عاجل", "/news/p_1", DateTimeOffset.UtcNow, "Desk")));
-    }
-
-    [Fact]
     public async Task Missing_lists_are_read_as_empty()
     {
         var site = await CreateAsync(containers.App);

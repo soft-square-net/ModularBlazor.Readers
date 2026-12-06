@@ -21,6 +21,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
     public DbSet<FormatStatRow> FormatStats => Set<FormatStatRow>();
     public DbSet<ConceptRow> Concepts => Set<ConceptRow>();
     public DbSet<SearchQueueRow> SearchQueue => Set<SearchQueueRow>();
+    public DbSet<LiveQueueRow> LiveQueue => Set<LiveQueueRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -99,6 +100,14 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
         {
             e.ToTable("search_queue");
             e.HasKey(x => x.Id);
+            e.HasIndex(x => x.DueAt);
+        });
+
+        model.Entity<LiveQueueRow>(e =>
+        {
+            e.ToTable("live_queue");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Data).HasColumnType("jsonb");
             e.HasIndex(x => x.DueAt);
         });
 

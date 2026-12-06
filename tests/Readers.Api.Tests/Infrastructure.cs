@@ -98,7 +98,8 @@ public sealed class ReadersApp(Containers containers, Dictionary<string, string>
 /// <summary>A tenant with its own host: sends its events and reads its API.</summary>
 public sealed class TestSite(ReadersApp app, string tenant, string host)
 {
-    private readonly HttpClient _client = app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+    private readonly HttpClient _client = app.CreateClient(
+        new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, BaseAddress = app.ClientOptions.BaseAddress });
     private static int _eventSequence;
 
     public ReadersApp App => app;

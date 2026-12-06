@@ -43,6 +43,16 @@ Then open `http://demo.localhost:5610/v1/home?culture=ar` (or `en`). The second 
 The other steps are `publish.ps1 update` (the old address answers 301), `rename` (the section's name) and `unpublish`
 (410). `run-api.ps1 -Direct` skips the bridge and consumes the on-prem broker's own exchange.
 
+Live messages: after `publish.ps1 demo`, run a reader in its own terminal, then `publish.ps1 breaking` or `new`:
+
+```powershell
+./playground/listen.ps1
+```
+
+It follows breaking news and the sports section. For a second replica, start `./playground/run-api.ps1 -Port 5620` once
+the first is up (so only one applies migrations) and point a second reader at it:
+`./playground/listen.ps1 -Api http://127.0.0.1:5620`. Both readers get each message, whichever replica ingested it.
+
 Search runs against the playground's OpenSearch: `POST http://demo.localhost:5610/v1/search` with
 `{"q": "البطولة", "culture": "ar"}`. The first search of a site makes its index and queues its posts. `run-api.ps1 -NoSearch`
 runs without it (search answers 503).
@@ -75,6 +85,8 @@ it is read exactly like the host, so it needs no secret and grants nothing more.
 | `POST /v1/search` | Federated search (see "Search"); `503` when search is not configured or OpenSearch is away |
 | `GET /v1/search/suggest?q=&culture=` | `{topics: [{id, label}], posts: [{publicId, title}]}` as the reader types; at most 5 of each |
 | `GET /.well-known/assetlinks.json`, `/.well-known/apple-app-site-association` | At the site host's root: the files that open the site's links in its apps (see "App links"); `404` when the tenant has none |
+| `GET /v1/live/missed?after=&follow=&culture=&take=` | `{items: [message], latest, more}`: what was sent after a number (see "Live") |
+| WebSocket `/hubs/readers` | Anonymous SignalR hub: follow, and be told (see "Live") |
 | `GET /health/live`, `/health/ready` | Ready needs Postgres and Redis; without the broker or OpenSearch it is `Degraded` (reads still work) |
 
 ### Reader formats (measurement)
@@ -168,6 +180,65 @@ read model's current cards, so a removed post never shows even while the index c
   index is made, and all its posts queued, the first time search sees it. The code is in `src/Readers.Search`, with no
   web or database dependency, ready to move into Module.Search.
 
+### Live
+
+`/hubs/readers` is an anonymous SignalR hub (WebSockets only). The site is known as for the API: the host, or
+`X-Readers-Site`, or, for a page that calls a shared API host, its `Origin`. A request with an `Origin` that is not one
+of the site's hosts is refused (`403`); apps and servers send none.
+
+| Call | |
+|---|---|
+| `Follow(kind, id)` | `kind` is `breaking` (`id` null), `section`, `topic` (a concept id) or `author`. Only what a live post of the site is listed under; at most 50 per connection |
+| `Unfollow(kind, id)` | |
+
+These two are all a client can call: nothing it sends reaches another client. A refused call fails with `unknown`,
+`limit` or `rate`.
+
+The server calls `message` on the client:
+
+```jsonc
+{ "seq": 1796525934928000, "type": "breaking|published", "publicId": "p_1", "culture": "ar",
+  "title": "...", "url": "https://news.example.com/news/...", "kind": "News", "sentAt": "..." }
+```
+
+- **`breaking`** is the newsroom's "Send as breaking" (`readers.breaking.v1`). It goes to `breaking` followers and to
+  followers of the post's section, topics and authors. The sender's name is not passed on. News older than the
+  retention (a bridge that was down) or of a removed post is not sent.
+- **`published`** goes to followers of the post's section, topics and authors the first time the post appears in a
+  language, if it was published within the retention. Edits, renames, resyncs, a return after a removal and archived
+  posts send nothing. A post in two languages sends one message for each.
+- The message is small on purpose: the client reads the post through the API. `title` is at most 300 characters.
+
+What a client must do:
+
+1. Connect with WebSockets and **skip negotiation** (otherwise several replicas need sticky sessions).
+2. After every connection, send its follows again: the server keeps none. Follows live on the device.
+3. Then read `GET /v1/live/missed?after={seq}&follow=breaking&follow=section:u-12` until `more` is false; `latest` is
+   the next `after`. Without `follow` it returns everything of the site. Do the same when the server calls `resync`
+   (no arguments): its backplane was away and a message may have passed the client by. Spread these reads by a few
+   seconds.
+4. **Drop numbers already seen.** A message arrives once per matching follow, and can be sent again after a failure.
+   `seq` grows within a site but is not gapless; replicas send side by side, so ask `missed` from a little earlier than
+   the highest number seen (the playground's reader asks 10 seconds back: `latest - 10000 * 1000`).
+
+Messages are kept `Readers:Live:Retention` (24 hours) in one Redis stream per site. They are queued in Postgres with
+the ingest transaction and retried while Redis is away. The SignalR Redis backplane carries them to the clients of
+every replica. `missed` is `no-store`, leaves out posts removed since, and answers `503` while Redis is away.
+
+**Limits** (per replica; `Readers:RateLimit:Enabled=false` turns the connection and call limits off):
+
+- Open connections per client address (`429` above it). New connections also take from the API's per-address and
+  per-site token buckets.
+- Follow and unfollow calls per connection; refused with `rate`, and the connection is closed if it goes on.
+- A connection that follows nothing, or sends not even a ping, for 60 seconds is closed.
+- A client frame is at most 4 KB.
+
+Behind a proxy or CDN, allow WebSockets on `/hubs/readers` and set `Readers:Proxy` (below), or all readers share one
+address's connection limit. Many readers behind one address (a mobile carrier) may need a higher
+`Readers:Live:ConnectionsPerIp`.
+
+Web push and device push are not part of this.
+
 ### App links
 
 A site's links open in its Android and iOS apps when its hosts answer two files, which Readers.Api serves from
@@ -234,6 +305,11 @@ A site's links open in its Android and iOS apps when its hosts answer two files,
 | `Readers:Formats:MinImpressions` | Aggregates below this many impressions are not answered | `30` |
 | `Readers:Formats:RetentionDays` | How long format counts are kept | `400` |
 | `Readers:Formats:BeaconsPerMinute` | Beacons per client address, per replica | `30` |
+| `Readers:Live:Retention` | How long messages can be read again | `1.00:00:00` |
+| `Readers:Live:ConnectionsPerIp` | Open hub connections per client address, per replica | `20` |
+| `Readers:Live:MaxFollows` | Follows per connection | `50` |
+| `Readers:Live:CallBurst`, `:CallsPerSecond`, `:MaxRefusedCalls` | Follow and unfollow calls per connection; closed after this many refusals | `60`, `2`, `20` |
+| `Readers:Live:IdleTimeout`, `:ClientTimeout` | A connection that follows nothing, or is silent | `00:01:00`, `00:01:00` |
 | `Readers:Cors:AllowHttpOrigins` | Browsers may read only from the tenant's hosts over https; this adds http, for local use | `false` |
 | `Readers:Proxy:UseForwardedHeaders`, `:KnownNetworks` | **Set behind a proxy or CDN**, or all readers share one address's limit | off |
 | `Readers:Database:Migrate` | Apply migrations at startup | `true` |

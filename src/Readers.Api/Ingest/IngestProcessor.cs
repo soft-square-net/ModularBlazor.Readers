@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using soft.square.net.Readers.Api.Caching;
 using soft.square.net.Readers.Api.Data;
 using soft.square.net.Readers.Api.Hosting;
+using soft.square.net.Readers.Api.Live;
 using soft.square.net.Readers.Api.Reading;
 using soft.square.net.Readers.Api.Search;
 using soft.square.net.Readers.Api.Tenancy;
@@ -29,7 +30,8 @@ public enum IngestResult
 /// </summary>
 public sealed class IngestProcessor(
     IServiceScopeFactory scopes, PurgeDispatcher purges, SiteDirectory sites, TimeProvider time,
-    IOptions<ReadersOptions> options, SearchSwitch search, ILogger<IngestProcessor> log)
+    IOptions<ReadersOptions> options, SearchSwitch search, LiveDispatcher live,
+    ILogger<IngestProcessor> log)
 {
     /// <summary>Above this many posts a rename purges the whole tenant.</summary>
     private const int MaxPostKeys = 200;
@@ -39,7 +41,7 @@ public sealed class IngestProcessor(
     public async Task<IngestResult> ProcessAsync(IntegrationEnvelope envelope, CancellationToken ct)
     {
         EventRules.CheckEnvelope(envelope);
-        var (result, siteChanged) = await ApplyInTransactionAsync(envelope, ct);
+        var (result, siteChanged, queued) = await ApplyInTransactionAsync(envelope, ct);
         if (siteChanged) sites.Invalidate();
         if (result == IngestResult.Applied)
         {
@@ -49,11 +51,20 @@ public sealed class IngestProcessor(
             {
                 log.LogWarning(e, "Purging after event {Id} failed; the purge worker retries", envelope.Id);
             }
+            // Readers are told after the purge, so what they then read is the new answer.
+            if (queued)
+            {
+                try { await live.FlushDueAsync(ct); }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    log.LogWarning(e, "Sending after event {Id} failed; the live worker retries", envelope.Id);
+                }
+            }
         }
         return result;
     }
 
-    private async Task<(IngestResult, bool SiteChanged)> ApplyInTransactionAsync(IntegrationEnvelope envelope, CancellationToken ct)
+    private async Task<(IngestResult, bool SiteChanged, bool Queued)> ApplyInTransactionAsync(IntegrationEnvelope envelope, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ReadersDbContext>();
@@ -63,7 +74,7 @@ public sealed class IngestProcessor(
         var inserted = await db.Database.ExecuteSqlAsync(
             $"INSERT INTO inbox (id, tenant_id, type, received_at) VALUES ({envelope.Id}, {envelope.TenantId}, {envelope.Type}, {received}) ON CONFLICT (id) DO NOTHING",
             ct);
-        if (inserted == 0) return (IngestResult.Duplicate, false);
+        if (inserted == 0) return (IngestResult.Duplicate, false, false);
 
         var tenant = envelope.TenantId;
         var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -81,6 +92,8 @@ public sealed class IngestProcessor(
                 await SiteAsync(db, envelope, EventRules.Checked(EventRules.Read<SiteSettingsChanged>(envelope)), keys, ct),
             ReaderEventTypes.ConceptsChanged =>
                 await ConceptsAsync(db, envelope, EventRules.Checked(EventRules.Read<ConceptsChanged>(envelope)), ct),
+            ReaderEventTypes.Breaking =>
+                await BreakingAsync(db, tenant, EventRules.Checked(EventRules.Read<BreakingNews>(envelope)), ct),
             _ => IngestResult.Ignored
         };
 
@@ -97,9 +110,10 @@ public sealed class IngestProcessor(
             var now = time.GetUtcNow();
             foreach (var post in posts) db.SearchQueue.Add(new SearchQueueRow { TenantId = tenant, PublicId = post, DueAt = now });
         }
+        var queued = db.ChangeTracker.Entries<LiveQueueRow>().Any();
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        return (result, envelope.Type == ReaderEventTypes.SiteSettingsChanged && result == IngestResult.Applied);
+        return (result, envelope.Type == ReaderEventTypes.SiteSettingsChanged && result == IngestResult.Applied, queued);
     }
 
     // ---- locks: taken in this order (tenant, then post) so they cannot deadlock ----
@@ -137,6 +151,11 @@ public sealed class IngestProcessor(
         ReaderDocument document = upsert;
         document = await WithNewerNamesAsync(db, envelope, document, ct);
 
+        // New to readers: never seen here in this culture (not an edit, a rename, a resync or a return after a removal),
+        // and recently published (a first sending of old posts is not news).
+        var isNew = row is null && removedAt is null && !document.Archived
+                    && time.GetUtcNow() - document.PublishedAt <= options.Value.Live.Retention;
+
         if (row is not null)
         {
             AddListKeys(keys, row.SectionId, await TagsOfAsync(db, tenant, id, culture, ct));
@@ -168,6 +187,7 @@ public sealed class IngestProcessor(
         AddListKeys(keys, row.SectionId, tags.Select(t => (t.Kind, t.RefId)));
 
         await WriteAddressesAsync(db, tenant, id, culture, document, previousPermalink, ct);
+        if (isNew) await QueuePublishedAsync(db, tenant, culture, document, ct);
 
         keys.Add(SurrogateKeys.Post(id));
         keys.Add(SurrogateKeys.Home);
@@ -408,6 +428,65 @@ public sealed class IngestProcessor(
         db.SiteHosts.AddRange(hosts.Except(existing.Select(h => h.Host)).Select(h => new SiteHostRow { Host = h, TenantId = tenant }));
 
         keys.Add(SurrogateKeys.Site);
+        return IngestResult.Applied;
+    }
+
+    // ---- live messages ----
+
+    private async Task QueuePublishedAsync(
+        ReadersDbContext db, string tenant, string culture, ReaderDocument document, CancellationToken ct)
+    {
+        var targets = LiveTargets.Of(document);
+        if (targets.Count == 0) return;
+
+        // The address on the site, as the newsroom writes breaking links; the path alone before the settings arrive.
+        var host = await FirstHostAsync(db, tenant, ct);
+        var permalink = document.Permalink.Trim();
+        var url = host is null ? permalink : $"https://{host}{permalink}";
+        Queue(db, tenant, new LiveMessage(0, LiveMessage.Published, document.PublicId, culture,
+            EventRules.ShortTitle(document.Title), url, document.Kind, document.PublishedAt), targets);
+    }
+
+    private static async Task<string?> FirstHostAsync(ReadersDbContext db, string tenant, CancellationToken ct)
+    {
+        var settings = await db.Sites.AsNoTracking().Where(s => s.TenantId == tenant).Select(s => s.Settings).FirstOrDefaultAsync(ct);
+        return settings is null ? null : JsonSerializer.Deserialize<SiteSettingsChanged>(settings, Json)!.Hosts.FirstOrDefault();
+    }
+
+    private void Queue(ReadersDbContext db, string tenant, LiveMessage message, IReadOnlyList<string> targets)
+    {
+        var now = time.GetUtcNow();
+        db.LiveQueue.Add(new LiveQueueRow
+        {
+            TenantId = tenant,
+            Data = JsonSerializer.Serialize(new LivePush(message, targets), Json),
+            CreatedAt = now,
+            DueAt = now
+        });
+    }
+
+    /// <summary>
+    /// Queues the message with the inbox row. News older than the retention (a bridge that was down) and news of a post
+    /// that was removed are not sent. The sender's name stays here.
+    /// </summary>
+    private async Task<IngestResult> BreakingAsync(ReadersDbContext db, string tenant, BreakingNews news, CancellationToken ct)
+    {
+        await LockPostAsync(db, tenant, news.PublicId, ct);
+        var now = time.GetUtcNow();
+        if (now - news.SentAt > options.Value.Live.Retention) return IngestResult.Stale;
+
+        var culture = Cultures.Key(news.Culture);
+        var data = await db.Documents.AsNoTracking()
+            .Where(d => d.TenantId == tenant && d.PublicId == news.PublicId && d.Culture == culture)
+            .Select(d => d.Data).FirstOrDefaultAsync(ct);
+        if (data is null && await db.Removals.AnyAsync(r => r.TenantId == tenant && r.PublicId == news.PublicId
+                && (r.Culture == culture || r.Culture == RemovalRow.AllCultures), ct))
+            return IngestResult.Stale;
+
+        var post = data is null ? null : Deserialize(data);
+        // Followers of the post's section, topics and authors are told too.
+        Queue(db, tenant, new LiveMessage(0, LiveMessage.Breaking, news.PublicId, culture, news.Title, news.Url, post?.Kind, news.SentAt),
+            post is null ? [LiveTargets.Breaking] : [LiveTargets.Breaking, .. LiveTargets.Of(post)]);
         return IngestResult.Applied;
     }
 

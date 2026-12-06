@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.StackExchangeRedis;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.OutputCaching.StackExchangeRedis;
 using Microsoft.Extensions.Options;
@@ -12,6 +14,7 @@ using soft.square.net.Readers.Api.Caching;
 using soft.square.net.Readers.Api.Data;
 using soft.square.net.Readers.Api.Hosting;
 using soft.square.net.Readers.Api.Ingest;
+using soft.square.net.Readers.Api.Live;
 using soft.square.net.Readers.Api.Reading;
 using soft.square.net.Readers.Api.Search;
 using soft.square.net.Readers.Api.Tenancy;
@@ -50,6 +53,38 @@ builder.Services.AddSingleton<PurgeDispatcher>();
 builder.Services.AddHostedService<PurgeWorker>();
 
 builder.Services.AddSingleton<SiteDirectory>();
+
+// Live: the Redis backplane carries a message to the clients of every replica.
+builder.Services.AddSignalR()
+    .AddHubOptions<ReadersHub>(o =>
+    {
+        o.MaximumReceiveMessageSize = 4 * 1024;
+        o.HandshakeTimeout = TimeSpan.FromSeconds(5);
+        o.KeepAliveInterval = TimeSpan.FromSeconds(15);
+        o.StreamBufferCapacity = 1;
+        o.EnableDetailedErrors = false;
+    })
+    .AddStackExchangeRedis();
+builder.Services.AddOptions<HubOptions<ReadersHub>>().Configure<IOptions<ReadersOptions>>((o, readers) =>
+    o.ClientTimeoutInterval = readers.Value.Live.ClientTimeout);
+builder.Services.AddSingleton<LiveResync>();
+builder.Services.AddOptions<RedisOptions>().Configure<IConfiguration, LiveResync>((o, settings, resync) =>
+{
+    o.Configuration.ChannelPrefix = RedisChannel.Literal("readers");
+    // Its own connection: the backplane closes what it is given.
+    o.ConnectionFactory = async log =>
+    {
+        var redis = ConfigurationOptions.Parse(ConnectionString(settings, "redis"));
+        redis.AbortOnConnectFail = false;
+        redis.ChannelPrefix = RedisChannel.Literal("readers");
+        var connection = await ConnectionMultiplexer.ConnectAsync(redis, log);
+        resync.Watch(connection);
+        return connection;
+    };
+});
+builder.Services.AddSingleton<LiveStream>();
+builder.Services.AddSingleton<LiveDispatcher>();
+builder.Services.AddHostedService<LiveWorker>();
 builder.Services.AddSingleton<IngestProcessor>();
 var broker = configuration.GetConnectionString("rabbitmq");
 if (!string.IsNullOrWhiteSpace(broker))
@@ -121,10 +156,13 @@ app.Use((context, next) =>
     return next(context);
 });
 app.UseRouting();
+// Before the rate limiter, which asks whether a request opens a WebSocket.
+app.UseWebSockets();
 app.UseTenantResolution();
 app.UseCors();
 app.UseRateLimiter();
 app.RequireTenant();
+app.RequireSiteOriginOnHub();
 app.UseOutputCache();
 
 var api = app.MapGroup(TenantResolution.ApiPrefix).CacheOutput(ReadersCachePolicy.Name);
@@ -136,6 +174,7 @@ SearchEndpoints.Map(api);
 AppLinks.Map(app);
 // Not output-cached: a beacon writes, the aggregates are for one server caller.
 soft.square.net.Readers.Api.Formats.FormatEndpoints.Map(app);
+LiveEndpoints.Map(app);
 app.MapReadersHealth();
 
 app.Run();

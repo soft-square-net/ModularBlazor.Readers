@@ -12,7 +12,7 @@ public static class ReaderEventTypes
     public const string DocumentRemoved = "readers.document-removed.v1";
     public const string TaxonomyChanged = "readers.taxonomy-changed.v1";
     public const string SiteSettingsChanged = "readers.site-settings-changed.v1";
-    /// <summary>Used from phase R3; R1 accepts and ignores it.</summary>
+    /// <summary>"Send as breaking": the readers following breaking news are told at once.</summary>
     public const string Breaking = "readers.breaking.v1";
     /// <summary>The labels of Keywords concepts, for search (M0): synonyms and concept expansion.</summary>
     public const string ConceptsChanged = "readers.concepts-changed.v1";
@@ -175,5 +175,5 @@ public sealed record SiteFormats(string Consent, int Exploration, IReadOnlyList<
     public static IReadOnlyList<string> Modes { get; } = [Off, Contextual, Personalized, Measure];
 }
 
-/// <summary>Data of <c>readers.breaking.v1</c> (phase R3).</summary>
+/// <summary>Data of <c>readers.breaking.v1</c>. <see cref="SentBy"/> is never passed on to readers.</summary>
 public sealed record BreakingNews(string Id, string PublicId, string Culture, string Title, string Url, DateTimeOffset SentAt, string SentBy);
