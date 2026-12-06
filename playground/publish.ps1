@@ -1,5 +1,5 @@
-# Publishes sample events to the "on-prem" broker. Steps: demo (default), update, rename, unpublish.
-param([ValidateSet('demo', 'update', 'rename', 'unpublish')][string]$Step = 'demo')
+# Publishes sample events to the "on-prem" broker. Steps: demo (default), update, rename, unpublish, new, breaking.
+param([ValidateSet('demo', 'update', 'rename', 'unpublish', 'new', 'breaking')][string]$Step = 'demo')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 

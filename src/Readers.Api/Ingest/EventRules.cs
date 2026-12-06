@@ -134,6 +134,25 @@ internal static partial class EventRules
         };
     }
 
+    public static BreakingNews Checked(BreakingNews n)
+    {
+        Require(IsPublicId(n.PublicId), "publicId is missing or not usable.");
+        Require(Cultures.IsValid(n.Culture), "culture is missing or not a culture tag.");
+        Require(!string.IsNullOrWhiteSpace(n.Title), "title is missing.");
+        Require(IsWebUrl(n.Url), "url must be an https address.");
+        Require(n.SentAt != default, "sentAt is missing.");
+        return n with { Title = ShortTitle(n.Title), SentAt = n.SentAt.ToUniversalTime() };
+    }
+
+    /// <summary>Live messages stay small; a cut never splits a surrogate pair.</summary>
+    public static string ShortTitle(string title)
+    {
+        title = title.Trim();
+        return title.Length <= MaxTitleLength
+            ? title
+            : title[..(char.IsHighSurrogate(title[MaxTitleLength - 1]) ? MaxTitleLength - 1 : MaxTitleLength)];
+    }
+
     /// <summary>A known mode; the exploration share within 0 to 50 percent; only well-formed format keys.</summary>
     public static SiteFormats Checked(SiteFormats f)
     {
@@ -182,6 +201,7 @@ internal static partial class EventRules
 
     public const int MaxBlocksLength = 2 * 1024 * 1024;
     public const int MaxNavigation = 50;
+    public const int MaxTitleLength = 300;
     public const int MaxConceptsPerEvent = 500;
     public const int MaxLabels = 50;
     public const int MaxLabelLength = 200;

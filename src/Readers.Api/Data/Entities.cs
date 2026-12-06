@@ -111,6 +111,18 @@ public sealed class PendingPurgeRow
     public int Attempts { get; set; }
 }
 
+/// <summary>A live message still to send, committed with the event that made it.</summary>
+public sealed class LiveQueueRow
+{
+    public long Id { get; set; }
+    public required string TenantId { get; set; }
+    /// <summary>The <c>LivePush</c> JSON.</summary>
+    public required string Data { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset DueAt { get; set; }
+    public int Attempts { get; set; }
+}
+
 /// <summary>
 /// Consented, anonymous reading counts of one format (formatter F3): per tenant, UTC day, post kind, primary category,
 /// device class and format. Nothing names a reader, a post or an address.

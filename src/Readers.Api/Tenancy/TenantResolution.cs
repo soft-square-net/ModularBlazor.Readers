@@ -47,8 +47,10 @@ public static class TenantResolution
             {
                 context.Items[TenantKey] = new TenantContext(site.TenantId, site, false);
             }
-            // A beacon is sent by a page of the site to this service's own host name: the page's origin names the site.
-            else if (context.Request.Path.StartsWithSegments(Formats.FormatEndpoints.BeaconPath)
+            // A beacon and a browser's hub connection are sent by a page of the site to this service's own host name (and
+            // can set no header): the page's origin names the site.
+            else if ((context.Request.Path.StartsWithSegments(Formats.FormatEndpoints.BeaconPath)
+                      || context.Request.Path.StartsWithSegments(Live.ReadersHub.Path))
                      && Uri.TryCreate(context.Request.Headers.Origin.ToString(), UriKind.Absolute, out var origin)
                      && await directory.ByHostAsync(origin.IdnHost, context.RequestAborted) is { } originSite)
             {
@@ -58,9 +60,10 @@ public static class TenantResolution
         await next(context);
     });
 
-    /// <summary>The API, and the app-link files a site's host answers at its root.</summary>
+    /// <summary>The API, the live hub, and the app-link files a site's host answers at its root.</summary>
     public static bool IsTenantPath(PathString path) =>
-        path.StartsWithSegments(ApiPrefix) || path == Reading.AppLinks.AssetLinksPath || path == Reading.AppLinks.AppleAssociationPath;
+        path.StartsWithSegments(ApiPrefix) || path.StartsWithSegments(Live.ReadersHub.Path)
+        || path == Reading.AppLinks.AssetLinksPath || path == Reading.AppLinks.AppleAssociationPath;
 
     /// <summary>The site an app names in <c>X-Readers-Site</c>, else the request's own host.</summary>
     private static string SiteHost(HttpContext context)
@@ -89,7 +92,39 @@ public static class TenantResolution
             SHA256.HashData(Encoding.UTF8.GetBytes(expected)), SHA256.HashData(Encoding.UTF8.GetBytes(given)));
 }
 
-/// <summary>CORS only for the hosts of the request's tenant; browsers may only read.</summary>
+/// <summary>
+/// Whether a page may use the tenant: it is on one of the site's hosts, over https (or http where allowed, for local
+/// use). Browsers apply no CORS to a WebSocket, so the hub checks this itself.
+/// </summary>
+internal static class SiteOrigins
+{
+    public static bool Allows(IReadOnlyList<string>? hosts, string origin, bool allowHttp) =>
+        hosts is not null
+        && Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttps || (allowHttp && uri.Scheme == Uri.UriSchemeHttp))
+        && hosts.Contains(uri.IdnHost.ToLowerInvariant());
+
+    /// <summary>Refuses a hub request from a page of another site. Apps and servers send no <c>Origin</c>.</summary>
+    public static IApplicationBuilder RequireSiteOriginOnHub(this IApplicationBuilder app) => app.Use(async (context, next) =>
+    {
+        var origin = context.Request.Headers.Origin.ToString();
+        if (origin.Length > 0 && context.Request.Path.StartsWithSegments(Live.ReadersHub.Path))
+        {
+            var allowHttp = context.RequestServices.GetRequiredService<IOptions<ReadersOptions>>().Value.Cors.AllowHttpOrigins;
+            if (!Allows(context.TenantOrNull()?.Site?.Settings.Hosts, origin, allowHttp))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.Headers.CacheControl = "no-store";
+                return;
+            }
+        }
+        await next(context);
+    });
+}
+
+/// <summary>
+/// CORS only for the hosts of the request's tenant; browsers may only read (and, on the hub, negotiate with a POST).
+/// </summary>
 public sealed class TenantCorsPolicyProvider(IOptions<ReadersOptions> options) : ICorsPolicyProvider
 {
     public Task<CorsPolicy?> GetPolicyAsync(HttpContext context, string? policyName)
@@ -98,16 +133,21 @@ public sealed class TenantCorsPolicyProvider(IOptions<ReadersOptions> options) :
         if (hosts is null) return Task.FromResult<CorsPolicy?>(null);
 
         var allowHttp = options.Value.Cors.AllowHttpOrigins;
-        var policy = new CorsPolicyBuilder()
-            .SetIsOriginAllowed(origin =>
-                Uri.TryCreate(origin, UriKind.Absolute, out var uri)
-                && (uri.Scheme == Uri.UriSchemeHttps || (allowHttp && uri.Scheme == Uri.UriSchemeHttp))
-                && hosts.Contains(uri.IdnHost.ToLowerInvariant()))
-            .WithMethods(HttpMethods.Get, HttpMethods.Head)
-            .WithHeaders("Accept", "Accept-Language", "If-None-Match", "Content-Type", ReadersOptions.SiteHeader)
-            .WithExposedHeaders("ETag", "Location")
-            .SetPreflightMaxAge(TimeSpan.FromMinutes(10))
-            .Build();
+        var builder = new CorsPolicyBuilder()
+            .SetIsOriginAllowed(origin => SiteOrigins.Allows(hosts, origin, allowHttp))
+            .SetPreflightMaxAge(TimeSpan.FromMinutes(10));
+        if (context.Request.Path.StartsWithSegments(Live.ReadersHub.Path))
+        {
+            // The SignalR client's own headers; it asks with credentials by default, though the hub reads none.
+            builder.WithMethods(HttpMethods.Get, HttpMethods.Post).AllowAnyHeader().AllowCredentials();
+        }
+        else
+        {
+            builder.WithMethods(HttpMethods.Get, HttpMethods.Head)
+                .WithHeaders("Accept", "Accept-Language", "If-None-Match", "Content-Type", ReadersOptions.SiteHeader)
+                .WithExposedHeaders("ETag", "Location");
+        }
+        var policy = builder.Build();
         return Task.FromResult<CorsPolicy?>(policy);
     }
 }
