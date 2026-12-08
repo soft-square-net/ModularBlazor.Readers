@@ -136,7 +136,9 @@ var options = app.Services.GetRequiredService<IOptions<ReadersOptions>>().Value;
 if (options.Database.Migrate)
 {
     await using var scope = app.Services.CreateAsyncScope();
-    await scope.ServiceProvider.GetRequiredService<ReadersDbContext>().Database.MigrateAsync();
+    // Replicas starting together take turns; see DatabaseMigration.
+    await DatabaseMigration.MigrateAsync(scope.ServiceProvider.GetRequiredService<ReadersDbContext>(),
+        app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseMigration)));
 }
 
 if (options.Proxy.UseForwardedHeaders)

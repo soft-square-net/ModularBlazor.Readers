@@ -49,8 +49,8 @@ Live messages: after `publish.ps1 demo`, run a reader in its own terminal, then 
 ./playground/listen.ps1
 ```
 
-It follows breaking news and the sports section. For a second replica, start `./playground/run-api.ps1 -Port 5620` once
-the first is up (so only one applies migrations) and point a second reader at it:
+It follows breaking news and the sports section. For a second replica, start `./playground/run-api.ps1 -Port 5620` (replicas
+that start together take turns migrating; see "Database migrations") and point a second reader at it:
 `./playground/listen.ps1 -Api http://127.0.0.1:5620`. Both readers get each message, whichever replica ingested it.
 
 Search runs against the playground's OpenSearch: `POST http://demo.localhost:5610/v1/search` with
@@ -289,6 +289,17 @@ A site's links open in its Android and iOS apps when its hosts answer two files,
   `readers-api.dead` at once. Another failure is retried (`readers-api.retry`) and then dead-lettered. While Postgres is
   unavailable, events go back on the queue and no attempt is counted.
 
+## Database migrations
+
+Each replica applies the pending migrations when it starts. Replicas that start together take turns: the first holds a
+Postgres advisory lock (on its own connection) while it creates the database if needed and migrates; the others wait
+for it and then find nothing to do. EF's own migration lock is not enough on its own: in a test, six replicas migrating
+an empty database at once failed with `column ... already exists`.
+
+To migrate as a separate deployment step instead, set `Readers:Database:Migrate` to `false` on the replicas and run one
+instance with it on before rolling them out, or apply a script made with
+`dotnet ef migrations script --idempotent -p src/Readers.Api`.
+
 ## Configuration
 
 | Key | Meaning | Default |
@@ -312,7 +323,7 @@ A site's links open in its Android and iOS apps when its hosts answer two files,
 | `Readers:Live:IdleTimeout`, `:ClientTimeout` | A connection that follows nothing, or is silent | `00:01:00`, `00:01:00` |
 | `Readers:Cors:AllowHttpOrigins` | Browsers may read only from the tenant's hosts over https; this adds http, for local use | `false` |
 | `Readers:Proxy:UseForwardedHeaders`, `:KnownNetworks` | **Set behind a proxy or CDN**, or all readers share one address's limit | off |
-| `Readers:Database:Migrate` | Apply migrations at startup | `true` |
+| `Readers:Database:Migrate` | Apply migrations at startup (replicas take turns); `false` to run them as a separate step | `true` |
 | `ConnectionStrings:opensearch` | `http(s)://user:password@host:9200`; empty turns search off | |
 | `Readers:Search:IndexPrefix` | Index names start with it | `readers` |
 | `Readers:Search:ConceptCacheDuration` | How long concept labels are kept in memory for query expansion | `00:01:00` |
