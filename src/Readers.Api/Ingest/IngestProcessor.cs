@@ -92,6 +92,8 @@ public sealed class IngestProcessor(
                 await SiteAsync(db, envelope, EventRules.Checked(EventRules.Read<SiteSettingsChanged>(envelope)), keys, ct),
             ReaderEventTypes.ConceptsChanged =>
                 await ConceptsAsync(db, envelope, EventRules.Checked(EventRules.Read<ConceptsChanged>(envelope)), ct),
+            ReaderEventTypes.AuthorChanged =>
+                await AuthorAsync(db, envelope, EventRules.Checked(EventRules.Read<AuthorChanged>(envelope)), keys, ct),
             ReaderEventTypes.Breaking =>
                 await BreakingAsync(db, tenant, EventRules.Checked(EventRules.Read<BreakingNews>(envelope)), ct),
             _ => IngestResult.Ignored
@@ -393,6 +395,31 @@ public sealed class IngestProcessor(
         }
 
         static bool Is(ReaderKeyword keyword, string refId) => keyword.ConceptId.ToString(CultureInfo.InvariantCulture) == refId;
+    }
+
+    // ---- authors ----
+
+    /// <summary>The record replaces the stored one unless that came from a newer envelope.</summary>
+    private static async Task<IngestResult> AuthorAsync(
+        ReadersDbContext db, IntegrationEnvelope envelope, AuthorChanged change, HashSet<string> keys, CancellationToken ct)
+    {
+        var tenant = envelope.TenantId;
+        await LockTenantAsync(db, tenant, ct);
+
+        var occurred = envelope.OccurredAt.ToUniversalTime();
+        var row = await db.Authors.FindAsync([tenant, change.Key], ct);
+        if (row is not null && occurred <= row.OccurredAt) return IngestResult.Stale;
+        if (row is null)
+        {
+            row = new AuthorRow { TenantId = tenant, Key = change.Key, Ids = [], Data = "{}" };
+            db.Authors.Add(row);
+        }
+        // The pages of the names it had and of those it has now.
+        foreach (var id in row.Ids.Concat(change.Ids)) keys.Add(SurrogateKeys.Author(id));
+        row.Ids = change.Removed ? [] : [.. change.Ids];
+        row.Data = change.Removed ? "{}" : JsonSerializer.Serialize(change, Json);
+        row.OccurredAt = occurred;
+        return IngestResult.Applied;
     }
 
     // ---- site settings ----

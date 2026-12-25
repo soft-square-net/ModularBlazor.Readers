@@ -16,10 +16,13 @@ public static class ReaderEventTypes
     public const string Breaking = "readers.breaking.v1";
     /// <summary>The labels of Keywords concepts, for search (M0): synonyms and concept expansion.</summary>
     public const string ConceptsChanged = "readers.concepts-changed.v1";
+    /// <summary>An author's public record: photo, biography and links, beside the names documents carry.</summary>
+    public const string AuthorChanged = "readers.author-changed.v1";
 
     public const string SiteSubject = "site";
     public static string PostSubject(string publicId) => $"post:{publicId}";
     public static string BreakingSubject(string id) => $"breaking:{id}";
+    public static string AuthorSubject(string key) => $"author:{key}";
 }
 
 /// <summary>
@@ -119,6 +122,23 @@ public sealed record TaxonomyChanged(string Kind, string Id, IReadOnlyDictionary
     public const string Keyword = "keyword";
     public const string Author = "author";
 }
+
+/// <summary>
+/// Data of <c>readers.author-changed.v1</c>: an author's whole public record, or its withdrawal (<see cref="Removed"/>).
+/// The newest envelope of a <see cref="Key"/> wins.
+/// </summary>
+/// <param name="Key">The record's own id; it stays when a name changes.</param>
+/// <param name="Ids">The ids documents name the author by (<see cref="ReaderDocument.Authors"/>): one for each of their
+/// names, as a byline is written in one language or another.</param>
+/// <param name="Names">The name by culture.</param>
+/// <param name="Bios">The biography by culture, plain text.</param>
+/// <param name="PhotoUrl">A public https address.</param>
+/// <param name="Slug">The author's address on the site (<c>/{language}/authors/{slug}</c>).</param>
+public sealed record AuthorChanged(string Key, IReadOnlyList<string> Ids, IReadOnlyDictionary<string, string> Names,
+    IReadOnlyDictionary<string, string>? Bios = null, string? PhotoUrl = null, IReadOnlyList<AuthorLink>? Links = null,
+    string? Slug = null, bool Removed = false);
+
+public sealed record AuthorLink(string Label, string Url);
 
 /// <summary>
 /// Data of <c>readers.site-settings-changed.v1</c>. Secrets never travel in it. <see cref="Formats"/> (formatter F3) is

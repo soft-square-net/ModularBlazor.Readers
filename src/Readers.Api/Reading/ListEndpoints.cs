@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using soft.square.net.Readers.Api.Caching;
 using soft.square.net.Readers.Api.Data;
@@ -17,6 +18,10 @@ internal sealed record PostCard(
 
 /// <param name="Next">The cursor of the next page; null on the last one.</param>
 internal sealed record PostPage(IReadOnlyList<PostCard> Items, string? Next);
+
+/// <summary>An author's page without its posts (<c>/v1/authors/{id}/posts</c>).</summary>
+/// <param name="Slug">Their address on the site, when a record says who they are.</param>
+internal sealed record AuthorPage(string Id, string Name, string? Bio, string? PhotoUrl, IReadOnlyList<AuthorLink> Links, string? Slug);
 
 /// <summary>The lists, newest first, paged by a keyset cursor.</summary>
 internal static class ListEndpoints
@@ -44,12 +49,21 @@ internal static class ListEndpoints
                 culture, cursor, take, ct);
         }).WithName("Readers_TopicPosts");
 
-        api.MapGet("/authors/{id}/posts", (HttpContext context, ReadersDbContext db, string id, string? culture, string? cursor,
+        api.MapGet("/authors/{id}", AuthorAsync).WithName("Readers_Author");
+
+        api.MapGet("/authors/{id}/posts", async (HttpContext context, ReadersDbContext db, string id, string? culture, string? cursor,
             int? take, CancellationToken ct) =>
-            !EventRules.IsId(id)
-                ? Task.FromResult(ApiResponses.NotFound(context))
-                : PageAsync(context, db, SurrogateKeys.Author(id), documents => Tagged(db, documents, DocumentTagRow.Author, id),
-                    culture, cursor, take, ct)).WithName("Readers_AuthorPosts");
+        {
+            if (!EventRules.IsId(id)) return ApiResponses.NotFound(context);
+            // A record joins the author's names: their posts are those of every one of them.
+            var tenantId = context.Tenant().TenantId;
+            var ids = await db.Authors.AsNoTracking().Where(a => a.TenantId == tenantId && a.Ids.Contains(id))
+                .OrderBy(a => a.Key).Select(a => a.Ids).FirstOrDefaultAsync(ct) ?? [id];
+            return await PageAsync(context, db, [.. ids.Append(id).Distinct().Select(SurrogateKeys.Author)],
+                documents => documents.Where(d => db.DocumentTags.Any(t => t.TenantId == d.TenantId && t.PublicId == d.PublicId
+                    && t.Culture == d.Culture && t.Kind == DocumentTagRow.Author && ids.Contains(t.RefId))),
+                culture, cursor, take, ct);
+        }).WithName("Readers_AuthorPosts");
 
         api.MapGet("/categories/{id}/posts", (HttpContext context, ReadersDbContext db, string id, string? culture, string? cursor,
             int? take, CancellationToken ct) =>
@@ -59,12 +73,60 @@ internal static class ListEndpoints
                     culture, cursor, take, ct)).WithName("Readers_CategoryPosts");
     }
 
+    /// <summary>
+    /// Who an author is, in one culture: the record's name, biography, photo and links, or, without a record, only the name
+    /// their live posts show.
+    /// </summary>
+    private static async Task<IResult> AuthorAsync(HttpContext context, ReadersDbContext db, string id, string? culture, CancellationToken ct)
+    {
+        if (!EventRules.IsId(id)) return ApiResponses.NotFound(context);
+        if (culture is not null && !Cultures.IsValid(culture)) return ApiResponses.BadRequest(context, "culture is not a culture tag.");
+        if (ListCulture(context, culture) is not { } chosen)
+            return ApiResponses.BadRequest(context, "culture is required: the tenant has no site settings yet.");
+
+        var tenantId = context.Tenant().TenantId;
+        var data = await db.Authors.AsNoTracking().Where(a => a.TenantId == tenantId && a.Ids.Contains(id))
+            .OrderBy(a => a.Key).Select(a => a.Data).FirstOrDefaultAsync(ct);
+        AuthorPage? author = null;
+        if (data is not null)
+        {
+            var record = JsonSerializer.Deserialize<AuthorChanged>(data, IntegrationEnvelope.JsonOptions)!;
+            author = new AuthorPage(id, In(record.Names, chosen) ?? record.Names.First().Value, In(record.Bios, chosen), record.PhotoUrl,
+                record.Links ?? [], record.Slug);
+        }
+        else if (await NameInPostsAsync(db, tenantId, id, chosen, ct) is { } name)
+            author = new AuthorPage(id, name, null, null, [], null);
+        if (author is null) return ApiResponses.NotFound(context);
+
+        var body = JsonSerializer.Serialize(author, ApiResponses.Json);
+        return ApiResponses.Cacheable(context, ApiResponses.HashETag($"{chosen}|{body}"), [SurrogateKeys.Author(id)], () =>
+        {
+            context.Response.Headers.ContentLanguage = chosen;
+            return Results.Json(author, ApiResponses.Json);
+        });
+
+        static string? In(IReadOnlyDictionary<string, string>? texts, string culture) =>
+            texts is null ? null : Cultures.Chain(culture).Select(c => texts.GetValueOrDefault(c)).FirstOrDefault(t => t is not null);
+    }
+
+    /// <summary>The name as the newest live post shows it, one in this culture first.</summary>
+    private static async Task<string?> NameInPostsAsync(ReadersDbContext db, string tenantId, string id, string culture, CancellationToken ct)
+    {
+        var data = await Tagged(db, db.Documents.AsNoTracking().Where(d => d.TenantId == tenantId), DocumentTagRow.Author, id)
+            .OrderByDescending(d => d.Culture == culture).ThenByDescending(d => d.PublishedAt).Select(d => d.Data).FirstOrDefaultAsync(ct);
+        return data is null ? null : IngestProcessor.Deserialize(data).Authors.FirstOrDefault(a => a.Id == id)?.Name;
+    }
+
     private static IQueryable<DocumentRow> Tagged(ReadersDbContext db, IQueryable<DocumentRow> documents, string kind, string refId) =>
         documents.Where(d => db.DocumentTags.Any(t =>
             t.TenantId == d.TenantId && t.PublicId == d.PublicId && t.Culture == d.Culture && t.Kind == kind && t.RefId == refId));
 
-    private static async Task<IResult> PageAsync(
+    private static Task<IResult> PageAsync(
         HttpContext context, ReadersDbContext db, string listKey, Func<IQueryable<DocumentRow>, IQueryable<DocumentRow>> filter,
+        string? culture, string? cursor, int? take, CancellationToken ct) => PageAsync(context, db, [listKey], filter, culture, cursor, take, ct);
+
+    private static async Task<IResult> PageAsync(
+        HttpContext context, ReadersDbContext db, IReadOnlyList<string> listKeys, Func<IQueryable<DocumentRow>, IQueryable<DocumentRow>> filter,
         string? culture, string? cursor, int? take, CancellationToken ct)
     {
         if (culture is not null && !Cultures.IsValid(culture)) return ApiResponses.BadRequest(context, "culture is not a culture tag.");
@@ -91,7 +153,7 @@ internal static class ListEndpoints
         var next = rows.Count > size ? WriteCursor(page[^1].PublishedAt, page[^1].PublicId) : null;
         var etag = ApiResponses.HashETag(string.Join('\n',
             page.Select(r => ApiResponses.DocumentETag(r.PublicId, chosen, r.Version, r.Revision)).Prepend($"{chosen}|{next}")));
-        var keys = page.Select(r => SurrogateKeys.Post(r.PublicId)).Prepend(listKey);
+        var keys = listKeys.Concat(page.Select(r => SurrogateKeys.Post(r.PublicId)));
 
         return ApiResponses.Cacheable(context, etag, keys, () =>
         {

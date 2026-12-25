@@ -100,6 +100,31 @@ internal static partial class EventRules
         return t with { Names = names };
     }
 
+    /// <summary>The record with names, texts and links cleaned; what is not a web address is dropped, not the event.</summary>
+    public static AuthorChanged Checked(AuthorChanged a)
+    {
+        Require(IsId(a.Key), "key is missing or not usable.");
+        var ids = Clean(a.Ids).Where(IsId).Distinct(StringComparer.Ordinal).Take(MaxAuthorIds).ToList();
+        if (a.Removed) return new AuthorChanged(a.Key, ids, new Dictionary<string, string>(), Removed: true);
+        var names = CleanNames(a.Names);
+        Require(names.Count > 0, "names is empty.");
+        Require(ids.Count > 0, "ids is empty.");
+        return a with
+        {
+            Ids = ids,
+            Names = names,
+            Bios = CleanNames(a.Bios),
+            PhotoUrl = IsWebUrl(a.PhotoUrl) ? a.PhotoUrl : null,
+            Links = Clean(a.Links).Where(l => !string.IsNullOrWhiteSpace(l.Label) && IsLink(l.Url)).Take(MaxAuthorLinks).ToList(),
+            Slug = string.IsNullOrWhiteSpace(a.Slug) ? null : a.Slug.Trim()
+        };
+    }
+
+    /// <summary>An address a reader may be sent to: http or https, nothing that runs.</summary>
+    private static bool IsLink(string? url) =>
+        url is { Length: <= 2048 } && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+
     public static SiteSettingsChanged Checked(SiteSettingsChanged s)
     {
         Require(Cultures.IsValid(s.DefaultCulture), "defaultCulture is missing or not a culture tag.");
@@ -206,6 +231,8 @@ internal static partial class EventRules
     public const int MaxLabels = 50;
     public const int MaxLabelLength = 200;
     public const int MaxRelated = 50;
+    public const int MaxAuthorIds = 50;
+    public const int MaxAuthorLinks = 20;
 
     [GeneratedRegex("^#[0-9A-Fa-f]{6}\\z")]
     private static partial Regex ColorText();
