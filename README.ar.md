@@ -78,6 +78,7 @@ dotnet test ModularBlazor.Readers.slnx
 | `GET /v1/posts/{publicId}/html` و`/amp` | العرض المصيَّر، أو `404` إن لم يوجد |
 | `GET /v1/home?culture=&take=&cursor=` | قائمة من الأحدث إلى الأقدم؛ `take` من 1 إلى 50 والافتراضي 20 |
 | `GET /v1/sections/{id}/posts` و`/v1/topics/{conceptId}/posts` و`/v1/authors/{id}/posts` | بالشكل نفسه |
+| `GET /v1/authors/{id}?culture=` | بيانات الكاتب: الاسم والنبذة والصورة والروابط، بأي معرّف تذكره به المنشورات؛ ودون سجل له يظهر الاسم وحده كما في منشوراته الحية، و`404` إن لم يوجد |
 | `GET /v1/categories/{id}/posts` | بالشكل نفسه لتصنيف |
 | `GET /v1/posts/{publicId}/blocks?culture=` | متن المنشور كتلًا منظَّمة للتطبيقات (انظر «Blocks» في README.md)، أو `404` |
 | `GET /v1/posts/{publicId}/related?culture=&take=` | منشورات ذات صلة: نقطتان لكل موضوع مشترك ونقطة لكل تصنيف مشترك، ثم أحدث منشورات القسم |

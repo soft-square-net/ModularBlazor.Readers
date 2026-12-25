@@ -125,6 +125,54 @@ public sealed class IngestTests(Containers containers)
         Assert.Equal(HttpStatusCode.Gone, await site.StatusAsync("/v1/posts/p_1?culture=en"));
     }
 
+    private static AuthorChanged Writer(string bio = "Covers sport.") => new("a-key", ["a-9", "a-10"],
+        new Dictionary<string, string> { ["ar"] = "كاتب", ["en"] = "A. Writer" }, new Dictionary<string, string> { ["en"] = bio },
+        "https://cdn.example.com/w.jpg", [new AuthorLink("Site", "https://w.example.com"), new AuthorLink("Bad", "javascript:alert(1)")], "a-writer");
+
+    [Fact]
+    public async Task An_author_has_their_record_and_the_posts_of_all_their_names()
+    {
+        var site = await CreateAsync(containers.App);
+        await site.UpsertAsync(Document("p_1"));
+        await site.UpsertAsync(Document("p_2") with { Authors = [new ReaderRef("a-10", "كاتب")] });
+
+        // No record yet: the name the posts show, and each name's own posts.
+        var bare = await site.JsonAsync("/v1/authors/a-9?culture=en");
+        Assert.Equal("A. Writer", bare.GetProperty("name").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, bare.GetProperty("photoUrl").ValueKind);
+        Assert.Equal(["p_1"], await site.IdsAsync("/v1/authors/a-9/posts?culture=en"));
+        Assert.Equal(HttpStatusCode.NotFound, await site.StatusAsync("/v1/authors/a-77?culture=en"));
+
+        Assert.Equal(IngestResult.Applied, await site.SendAsync(ReaderEventTypes.AuthorChanged, Writer()));
+
+        var english = await site.JsonAsync("/v1/authors/a-10?culture=en");
+        Assert.Equal("A. Writer", english.GetProperty("name").GetString());
+        Assert.Equal("Covers sport.", english.GetProperty("bio").GetString());
+        Assert.Equal("https://cdn.example.com/w.jpg", english.GetProperty("photoUrl").GetString());
+        Assert.Equal("https://w.example.com", Assert.Single(english.GetProperty("links").EnumerateArray()).GetProperty("url").GetString());
+        Assert.Equal("كاتب", (await site.JsonAsync("/v1/authors/a-9?culture=ar")).GetProperty("name").GetString());
+        Assert.Equal(["p_1", "p_2"], (await site.IdsAsync("/v1/authors/a-9/posts?culture=en")).Order());
+    }
+
+    [Fact]
+    public async Task A_withdrawn_author_keeps_only_the_name_and_an_older_record_does_not_bring_them_back()
+    {
+        var site = await CreateAsync(containers.App);
+        await site.UpsertAsync(Document("p_1"));
+        var now = DateTimeOffset.UtcNow;
+        await site.SendAsync(ReaderEventTypes.AuthorChanged, Writer(), at: now);
+        Assert.Equal(IngestResult.Stale, await site.SendAsync(ReaderEventTypes.AuthorChanged, Writer("Old."), at: now.AddMinutes(-1)));
+        Assert.Equal("Covers sport.", (await site.JsonAsync("/v1/authors/a-9?culture=en")).GetProperty("bio").GetString());
+
+        var removed = new AuthorChanged("a-key", [], new Dictionary<string, string>(), Removed: true);
+        Assert.Equal(IngestResult.Applied, await site.SendAsync(ReaderEventTypes.AuthorChanged, removed, at: now.AddMinutes(1)));
+        Assert.Equal(IngestResult.Stale, await site.SendAsync(ReaderEventTypes.AuthorChanged, Writer(), at: now));
+
+        var author = await site.JsonAsync("/v1/authors/a-9?culture=en");
+        Assert.Equal("A. Writer", author.GetProperty("name").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, author.GetProperty("bio").ValueKind);
+    }
+
     [Fact]
     public async Task A_removal_wins_a_tie_and_an_older_removal_loses()
     {

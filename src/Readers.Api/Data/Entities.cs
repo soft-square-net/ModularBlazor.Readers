@@ -101,6 +101,21 @@ public sealed class LabelRow
     public DateTimeOffset OccurredAt { get; set; }
 }
 
+/// <summary>
+/// An author's public record (newest envelope wins). A withdrawn one keeps its row, empty, so an older event does not bring
+/// it back.
+/// </summary>
+public sealed class AuthorRow
+{
+    public required string TenantId { get; set; }
+    public required string Key { get; set; }
+    /// <summary>The ids documents name the author by; empty when withdrawn.</summary>
+    public required string[] Ids { get; set; }
+    /// <summary>The <c>AuthorChanged</c> JSON; an empty object when withdrawn.</summary>
+    public required string Data { get; set; }
+    public DateTimeOffset OccurredAt { get; set; }
+}
+
 /// <summary>A cache purge still to run, written with the change that needs it.</summary>
 public sealed class PendingPurgeRow
 {

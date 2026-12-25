@@ -17,6 +17,7 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
     public DbSet<SiteRow> Sites => Set<SiteRow>();
     public DbSet<SiteHostRow> SiteHosts => Set<SiteHostRow>();
     public DbSet<LabelRow> Labels => Set<LabelRow>();
+    public DbSet<AuthorRow> Authors => Set<AuthorRow>();
     public DbSet<PendingPurgeRow> PendingPurges => Set<PendingPurgeRow>();
     public DbSet<FormatStatRow> FormatStats => Set<FormatStatRow>();
     public DbSet<ConceptRow> Concepts => Set<ConceptRow>();
@@ -74,6 +75,13 @@ public sealed class ReadersDbContext(DbContextOptions<ReadersDbContext> options)
             e.ToTable("labels");
             e.HasKey(x => new { x.TenantId, x.Kind, x.RefId });
             e.Property(x => x.Names).HasColumnType("jsonb");
+        });
+        model.Entity<AuthorRow>(e =>
+        {
+            e.ToTable("authors");
+            e.HasKey(x => new { x.TenantId, x.Key });
+            e.Property(x => x.Data).HasColumnType("jsonb");
+            e.HasIndex(x => x.Ids).HasMethod("gin");
         });
         model.Entity<PendingPurgeRow>(e =>
         {

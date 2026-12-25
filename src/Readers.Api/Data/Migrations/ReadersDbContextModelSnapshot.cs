@@ -55,6 +55,39 @@ namespace soft.square.net.Readers.Api.Data.Migrations
                     b.ToTable("addresses", (string)null);
                 });
 
+            modelBuilder.Entity("soft.square.net.Readers.Api.Data.AuthorRow", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasColumnType("text")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Key")
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Data")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("data");
+
+                    b.PrimitiveCollection<string[]>("Ids")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("ids");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.HasKey("TenantId", "Key");
+
+                    b.HasIndex("Ids");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Ids"), "gin");
+
+                    b.ToTable("authors", (string)null);
+                });
+
             modelBuilder.Entity("soft.square.net.Readers.Api.Data.ConceptRow", b =>
                 {
                     b.Property<string>("TenantId")

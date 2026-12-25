@@ -76,6 +76,7 @@ it is read exactly like the host, so it needs no secret and grants nothing more.
 | `GET /v1/posts/{publicId}/html`, `/amp` | The rendered view; `404` when there is none |
 | `GET /v1/home?culture=&take=&cursor=` | `{items: [card], next}`, newest first; `take` 1–50, default 20 |
 | `GET /v1/sections/{id}/posts`, `/v1/topics/{conceptId}/posts`, `/v1/authors/{id}/posts` | The same shape |
+| `GET /v1/authors/{id}?culture=` | `{id, name, bio, photoUrl, links: [{label, url}], slug}`: the author's record, by any id the posts name them by (`/posts` then lists the posts of all their names); without a record only the name their live posts show; `404` when neither exists |
 | `GET /v1/categories/{id}/posts` | The same shape, for a category |
 | `GET /v1/posts/{publicId}/blocks?culture=` | The body as structured blocks for apps (see "Blocks"); `404` when the exporter sent none |
 | `GET /v1/posts/{publicId}/related?culture=&take=` | `{items: [card]}`: 2 points per shared topic, 1 per shared category, +0.5 same section, −0.5 archived; topped up with the section's newest; `take` 1–20, default 6 |
@@ -282,6 +283,9 @@ A site's links open in its Android and iOS apps when its hosts answer two files,
 - Events of one post are serialized across replicas.
 - Site settings and renames carry no version: the newer `occurredAt` wins. Branding colors that are not `#RRGGBB`, a logo
   that is not an https URL and navigation entries other than sections and categories are dropped.
+- `readers.author-changed.v1` (`{key, ids, names: {culture: name}, bios: {culture: text}, photoUrl, links: [{label, url}], slug, removed}`):
+  an author's public record; `ids` are the ids documents name them by, one a name. The newest event of a `key` wins, and
+  `removed` leaves only what the posts show.
 - `readers.concepts-changed.v1` (`{concepts: [{id, labels: {culture: {preferred, alternate, hidden}}, related, retired}]}`,
   at most 500 a batch) keeps each concept's labels for search; per concept the newer `occurredAt` wins.
 - A host another tenant already has is not taken over; the claim is logged as an error.
